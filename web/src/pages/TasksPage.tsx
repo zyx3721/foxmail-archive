@@ -1,0 +1,975 @@
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  api,
+  fmtDuration,
+  fmtSize,
+  FolderProgress,
+  Overview,
+  qs,
+  RetryRecord,
+  Task,
+  TASK_STATUS_LABEL,
+  taskPercent,
+  TaskPrefill,
+} from '../api';
+import { SelectMenu } from '../controls';
+import {
+  Badge,
+  Button,
+  Card,
+  Confirm,
+  Empty,
+  Field,
+  Input,
+  Modal,
+  ProgressBar,
+  statusTone,
+  Tooltip,
+  useToast,
+} from '../ui';
+
+interface FormState {
+  mailbox: string;
+  password: string;
+  host: string;
+  port: number;
+}
+
+const defaultForm: FormState = { mailbox: '', password: '', host: 'imap.exmail.qq.com', port: 993 };
+
+function taskElapsedSeconds(t: Task): number | null {
+  if (!t.start_time || !t.end_time) return null;
+  const start = new Date(t.start_time.replace(' ', 'T')).getTime();
+  const end = new Date(t.end_time.replace(' ', 'T')).getTime();
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  return Math.max(0, Math.round((end - start) / 1000));
+}
+
+const TASK_STATUS_OPTIONS = [
+  { value: '0', label: '排队中' },
+  { value: '1', label: '归档中' },
+  { value: '4', label: '已暂停' },
+  { value: '2', label: '已完成' },
+  { value: '3', label: '失败' },
+  { value: '5', label: '已取消' },
+];
+
+export default function TasksPage({
+  prefill,
+  onConsumePrefill,
+}: {
+  prefill: TaskPrefill | null;
+  onConsumePrefill: () => void;
+}) {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const [form, setForm] = useState<FormState>(defaultForm);
+  const [selectedFolders, setSelectedFolders] = useState<string[]>([]);
+  const [estSize, setEstSize] = useState(0);
+  const [estSeconds, setEstSeconds] = useState(0);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [foldersData, setFoldersData] = useState<Record<string, FolderProgress[]>>({});
+  const [retryTask, setRetryTask] = useState<Task | null>(null);
+  const [retryForm, setRetryForm] = useState<FormState>(defaultForm);
+  const [retryLogTask, setRetryLogTask] = useState<Task | null>(null);
+  const [deleteTask, setDeleteTask] = useState<Task | null>(null);
+  const [deleteFiles, setDeleteFiles] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [importTargets, setImportTargets] = useState<Task[] | null>(null);
+  const [qMailbox, setQMailbox] = useState('');
+  const [qStatus, setQStatus] = useState('');
+  const [debouncedMailbox, setDebouncedMailbox] = useState('');
+  const lastPrefill = useRef<TaskPrefill | null>(null);
+
+  useEffect(() => {
+    if (prefill && prefill !== lastPrefill.current) {
+      lastPrefill.current = prefill;
+      setForm({
+        mailbox: prefill.mailbox,
+        password: prefill.password,
+        host: prefill.host,
+        port: prefill.port,
+      });
+      setSelectedFolders(prefill.folders || []);
+      setEstSize(prefill.est_size || 0);
+      setEstSeconds(prefill.est_seconds || 0);
+    }
+  }, [prefill]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedMailbox(qMailbox.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [qMailbox]);
+
+  const { data: tasksData } = useQuery({
+    queryKey: ['tasks', debouncedMailbox, qStatus],
+    queryFn: () =>
+      api<{ items: Task[] }>(
+        '/archive/tasks' + qs({ size: 200, mailbox: debouncedMailbox, status: qStatus })
+      ),
+    refetchInterval: 4000,
+  });
+  const { data: overview } = useQuery({
+    queryKey: ['overview'],
+    queryFn: () => api<Overview>('/overview'),
+  });
+  const { data: retriesData, isFetching: retriesLoading } = useQuery({
+    queryKey: ['retries', retryLogTask?.id],
+    queryFn: () => api<{ items: RetryRecord[] }>(`/archive/tasks/${retryLogTask!.id}/retries`),
+    enabled: !!retryLogTask,
+  });
+  const tasks = tasksData?.items || [];
+  const isWin = overview?.is_win ?? true;
+  const filtering = !!debouncedMailbox || !!qStatus;
+  const pickable = tasks.filter(t => t.status === '2' && !!t.zip_path);
+  const selectedIds = Array.from(picked);
+  const selectedTasks = tasks.filter(t => picked.has(t.id));
+  const allPicked = pickable.length > 0 && pickable.every(t => picked.has(t.id));
+
+  useEffect(() => {
+    const valid = new Set(
+      (tasksData?.items || []).filter(t => t.status === '2' && !!t.zip_path).map(t => t.id)
+    );
+    setPicked(prev => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (valid.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [tasksData]);
+
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ['tasks'] });
+    qc.invalidateQueries({ queryKey: ['overview'] });
+  };
+
+  const createMut = useMutation({
+    mutationFn: () =>
+      api<Task>('/archive/tasks', {
+        body: {
+          mailbox: form.mailbox.trim(),
+          password: form.password,
+          host: form.host.trim(),
+          port: Number(form.port) || 993,
+          folders: selectedFolders.length > 0 ? selectedFolders : undefined,
+          est_size: estSize || undefined,
+          est_seconds: estSeconds || undefined,
+        },
+      }),
+    onSuccess: () => {
+      toast('任务已提交，开始排队归档', 'ok');
+      setForm(f => ({ ...f, mailbox: '', password: '' }));
+      setSelectedFolders([]);
+      setEstSize(0);
+      setEstSeconds(0);
+      lastPrefill.current = null;
+      onConsumePrefill();
+      invalidate();
+    },
+    onError: (e: Error) => toast(e.message, 'err'),
+  });
+
+  const actionMut = useMutation({
+    mutationFn: (v: { id: string; action: string; body?: unknown }) =>
+      api(`/archive/tasks/${v.id}/${v.action}`, { method: 'POST', body: v.body ?? {} }),
+    onSuccess: () => invalidate(),
+    onError: (e: Error) => toast(e.message, 'err'),
+  });
+
+  const retryMut = useMutation({
+    mutationFn: () =>
+      api<Task>(`/archive/tasks/${retryTask?.id}/retry`, {
+        body: {
+          password: retryForm.password,
+          host: retryForm.host.trim(),
+          port: Number(retryForm.port) || 0,
+        },
+      }),
+    onSuccess: () => {
+      toast('已重新提交，将从已下载的地方继续', 'ok');
+      setRetryTask(null);
+      invalidate();
+    },
+    onError: (e: Error) => toast(e.message, 'err'),
+  });
+
+  const deleteMut = useMutation({
+    mutationFn: () =>
+      api(`/archive/tasks/${deleteTask?.id}/delete`, {
+        method: 'POST',
+        body: { delete_files: deleteFiles },
+      }),
+    onSuccess: () => {
+      toast('任务已删除', 'ok');
+      setDeleteTask(null);
+      deleteFoldersState();
+      invalidate();
+      qc.invalidateQueries({ queryKey: ['browseTasks'] });
+    },
+    onError: (e: Error) => toast(e.message, 'err'),
+  });
+
+  const deleteFoldersState = () => {
+    if (deleteTask) {
+      setFoldersData(m => {
+        const n = { ...m };
+        delete n[deleteTask.id];
+        return n;
+      });
+    }
+  };
+
+  const importMut = useMutation({
+    mutationFn: (ids: string[]) =>
+      api<{ items: unknown[] }>('/archive/import-foxmail', { body: { ids } }),
+    onSuccess: (_res, ids) => {
+      toast(
+        ids.length > 1
+          ? `已导入 ${ids.length} 个账号到 Foxmail（如未安装会提示）`
+          : '已生成账号档案并重启 Foxmail（如未安装会提示）',
+        'ok'
+      );
+      setImportTargets(null);
+      setPicked(prev => {
+        const next = new Set(prev);
+        ids.forEach(id => next.delete(id));
+        return next;
+      });
+      invalidate();
+      qc.invalidateQueries({ queryKey: ['vaultState'] });
+    },
+    onError: (e: Error) => toast(e.message, 'err'),
+  });
+
+  const toggleFolders = async (t: Task) => {
+    const next = new Set(expanded);
+    if (next.has(t.id)) {
+      next.delete(t.id);
+      setExpanded(next);
+      return;
+    }
+    next.add(t.id);
+    setExpanded(next);
+    try {
+      const r = await api<{ items: FolderProgress[] }>(`/archive/tasks/${t.id}/folders`);
+      setFoldersData(m => ({ ...m, [t.id]: r.items || [] }));
+    } catch (e) {
+      toast((e as Error).message, 'err');
+    }
+  };
+
+  // refresh expanded folder progress when task list refreshes
+  useEffect(() => {
+    if (expanded.size === 0) return;
+    let cancelled = false;
+    const ids = Array.from(expanded);
+    Promise.all(
+      ids.map(async id => {
+        try {
+          const r = await api<{ items: FolderProgress[] }>(`/archive/tasks/${id}/folders`);
+          return [id, r.items || []] as const;
+        } catch {
+          return [id, null] as const;
+        }
+      })
+    ).then(pairs => {
+      if (cancelled) return;
+      setFoldersData(m => {
+        const n = { ...m };
+        for (const [id, items] of pairs) if (items) n[id] = items;
+        return n;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [tasksData]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!form.mailbox.trim() || !form.password) {
+      toast('请填写邮箱地址和密码', 'err');
+      return;
+    }
+    createMut.mutate();
+  };
+
+  const download = (id: string, kind: string) => {
+    if (kind === 'foxmail' || kind === 'windows')
+      toast('正在生成导入包，大邮箱可能需要几十秒…', 'info');
+    window.location.href = `/api/archive/tasks/${id}/download?kind=${kind}`;
+  };
+
+  const downloadFoxmailPackage = (ids: string[]) => {
+    if (ids.length === 0) return;
+    toast('正在生成 Mac 档案包，大邮箱可能需要几十秒…', 'info');
+    window.location.href = `/api/archive/foxmail-package?ids=${encodeURIComponent(ids.join(','))}`;
+  };
+
+  const togglePicked = (id: string) => {
+    setPicked(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleAllPicked = () => {
+    setPicked(allPicked ? new Set() : new Set(pickable.map(t => t.id)));
+  };
+
+  let lastError = '';
+  void lastError;
+
+  return (
+    <div className="space-y-4">
+      <Card
+        title="提交归档任务"
+        extra={
+          <span className="text-xs text-fg-muted">
+            同一邮箱同时只跑一个任务；多个邮箱在「批量归档」里一次提交排队
+          </span>
+        }
+      >
+        {selectedFolders.length > 0 && (
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 px-3 py-2 text-xs text-blue-800 dark:text-blue-200">
+            <span>
+              已按预检选区提交：<b>{selectedFolders.length}</b> 个文件夹
+              {estSize > 0 && (
+                <>
+                  {' '}
+                  · 预估 {fmtSize(estSize)}
+                  {estSeconds > 0 && <> · 约 {Math.max(1, Math.round(estSeconds / 60))} 分钟</>}
+                </>
+              )}
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setSelectedFolders([]);
+                setEstSize(0);
+                setEstSeconds(0);
+                onConsumePrefill();
+              }}
+            >
+              改为归档全部文件夹
+            </Button>
+          </div>
+        )}
+        <form onSubmit={submit} className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+          <Field label="邮箱地址">
+            <Input
+              value={form.mailbox}
+              onChange={e => setForm({ ...form, mailbox: e.target.value })}
+              placeholder="例如 zhangsan@sunline.cn"
+              autoComplete="off"
+            />
+          </Field>
+          <Field label="密码 / 客户端授权码" hint="仅本次任务内存中使用，不保存、不写日志">
+            <Input
+              type="password"
+              value={form.password}
+              onChange={e => setForm({ ...form, password: e.target.value })}
+              placeholder="邮箱密码或授权码"
+              autoComplete="off"
+            />
+          </Field>
+          <Field label="IMAP 服务器">
+            <Input
+              value={form.host}
+              onChange={e => setForm({ ...form, host: e.target.value })}
+              autoComplete="off"
+            />
+          </Field>
+          <Field label="端口">
+            <Input
+              type="number"
+              value={form.port}
+              onChange={e => setForm({ ...form, port: Number(e.target.value) })}
+            />
+          </Field>
+          <div className="md:col-span-2 xl:col-span-4">
+            <Button type="submit" variant="primary" disabled={createMut.isPending}>
+              {createMut.isPending ? '提交中…' : '开始归档'}
+            </Button>
+          </div>
+        </form>
+      </Card>
+
+      <Card
+        title={`归档记录（${tasks.length}）`}
+        extra={
+          <div className="flex flex-nowrap items-center gap-2">
+            <div className="w-48 shrink-0">
+              <Input
+                value={qMailbox}
+                onChange={e => setQMailbox(e.target.value)}
+                placeholder="按邮箱搜索"
+                aria-label="按邮箱搜索"
+                className="h-9 w-full text-xs"
+              />
+            </div>
+            <SelectMenu
+              value={qStatus}
+              options={TASK_STATUS_OPTIONS}
+              onChange={setQStatus}
+              ariaLabel="全部状态"
+              placeholder="全部状态"
+              clearable
+              className="w-32 shrink-0 text-xs"
+            />
+          </div>
+        }
+      >
+        {tasks.length === 0 ? (
+          <Empty
+            text={
+              filtering
+                ? '没有符合条件的归档记录'
+                : '还没有归档任务。填写上面的邮箱和密码开始第一个任务。'
+            }
+          />
+        ) : (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2 dark:border-slate-700 dark:bg-slate-800/40">
+              <div className="flex flex-wrap items-center gap-3 text-xs text-fg-secondary">
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    className="h-3.5 w-3.5 accent-blue-600"
+                    checked={allPicked}
+                    disabled={pickable.length === 0}
+                    onChange={toggleAllPicked}
+                  />
+                  全选已完成（{pickable.length}）
+                </label>
+                {selectedIds.length > 0 && (
+                  <span className="text-fg-muted">
+                    已选 {selectedIds.length} 个员工，导入后 Foxmail 左侧会出现 {selectedIds.length}{' '}
+                    个独立账号
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  disabled={selectedIds.length === 0}
+                  onClick={() => downloadFoxmailPackage(selectedIds)}
+                >
+                  下载 Mac 档案包（{selectedIds.length}）
+                </Button>
+                {!isWin && (
+                  <Button
+                    size="sm"
+                    variant="success"
+                    disabled={selectedIds.length === 0 || importMut.isPending}
+                    onClick={() => setImportTargets(selectedTasks)}
+                  >
+                    导入 Foxmail（{selectedIds.length}）
+                  </Button>
+                )}
+              </div>
+            </div>
+            {tasks.map(t => {
+              const pct = taskPercent(t);
+              const isExpanded = expanded.has(t.id);
+              const fRows = foldersData[t.id] || [];
+              const status = t.status;
+              const active = status === '1';
+              const zipReady = (status === '2' || status === '5') && !!t.zip_path;
+              const canPick = status === '2' && !!t.zip_path;
+              const elapsed = taskElapsedSeconds(t);
+              const timeParts: string[] = [];
+              if (t.create_time && t.create_time !== t.start_time) {
+                timeParts.push(`创建 ${t.create_time}`);
+              }
+              if (t.start_time) timeParts.push(`开始 ${t.start_time}`);
+              if (t.end_time) timeParts.push(`结束 ${t.end_time}`);
+              if (elapsed !== null) timeParts.push(`耗时 ${fmtDuration(elapsed)}`);
+              const hasZipSize = t.total_size > 0;
+              const hasEstSize = t.est_size > 0;
+              const hasMailCounts = t.mail_count > 0;
+              const statItems: { key: string; value: string; hint: string }[] = [];
+              if (hasZipSize) {
+                if (hasEstSize) {
+                  statItems.push({
+                    key: 'progress',
+                    value: `${fmtSize(t.done_size)} / ${fmtSize(t.est_size)}`,
+                    hint: '已下载大小 / 预估总大小',
+                  });
+                  statItems.push({
+                    key: 'zip',
+                    value: `${fmtSize(t.total_size)} / ${fmtSize(t.est_size)}`,
+                    hint: '实际打包大小 / 预估总大小',
+                  });
+                } else {
+                  statItems.push({
+                    key: 'progress',
+                    value: fmtSize(t.done_size),
+                    hint: '已下载大小',
+                  });
+                  statItems.push({
+                    key: 'zip',
+                    value: fmtSize(t.total_size),
+                    hint: '实际打包大小',
+                  });
+                }
+              } else if (hasEstSize) {
+                statItems.push({
+                  key: 'progress',
+                  value: `${fmtSize(t.done_size)} / ${fmtSize(t.est_size)}`,
+                  hint: '已下载大小 / 预估总大小',
+                });
+              }
+              if (hasMailCounts) {
+                statItems.push({
+                  key: 'mails',
+                  value: `${t.done_count}/${t.mail_count} 封`,
+                  hint: '已下载封数 / 总封数',
+                });
+              }
+              return (
+                <div
+                  key={t.id}
+                  className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-4"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-start gap-2.5">
+                      <label
+                        className="mt-0.5 flex shrink-0 items-center"
+                        title={
+                          canPick
+                            ? '选择用于批量导出 / 导入'
+                            : '只有已完成且含归档包的任务才能批量导出或导入'
+                        }
+                      >
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 accent-blue-600"
+                          disabled={!canPick}
+                          checked={picked.has(t.id)}
+                          onChange={() => togglePicked(t.id)}
+                          aria-label={`选择 ${t.mailbox}`}
+                        />
+                      </label>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-sm font-semibold text-fg">
+                            {t.mailbox}
+                          </span>
+                          <Badge tone={statusTone(status)}>
+                            {TASK_STATUS_LABEL[status] || status}
+                          </Badge>
+                          {t.folder_count > 0 && (
+                            <Badge tone="blue">{t.folder_count} 个文件夹</Badge>
+                          )}
+                          {t.mail_count > 0 && <Badge tone="purple">{t.mail_count} 封</Badge>}
+                          {t.retry_count > 0 && (
+                            <Badge tone="amber">已重试 {t.retry_count} 次</Badge>
+                          )}
+                        </div>
+                        <div className="mt-1 text-xs text-fg-muted">{timeParts.join(' · ')}</div>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {status === '0' && (
+                        <Button
+                          size="sm"
+                          variant="softDanger"
+                          onClick={() => actionMut.mutate({ id: t.id, action: 'cancel' })}
+                        >
+                          取消
+                        </Button>
+                      )}
+                      {status === '1' && (
+                        <>
+                          <Button
+                            size="sm"
+                            onClick={() => actionMut.mutate({ id: t.id, action: 'pause' })}
+                          >
+                            暂停
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="softDanger"
+                            onClick={() => actionMut.mutate({ id: t.id, action: 'cancel' })}
+                          >
+                            取消
+                          </Button>
+                        </>
+                      )}
+                      {status === '4' && (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onClick={() => actionMut.mutate({ id: t.id, action: 'resume' })}
+                          >
+                            恢复
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="softDanger"
+                            onClick={() => actionMut.mutate({ id: t.id, action: 'cancel' })}
+                          >
+                            取消
+                          </Button>
+                        </>
+                      )}
+                      {zipReady && (
+                        <>
+                          <Button size="sm" variant="primary" onClick={() => download(t.id, 'zip')}>
+                            下载 zip
+                          </Button>
+                          <Button size="sm" onClick={() => download(t.id, 'flat')}>
+                            平铺包
+                          </Button>
+                          <Button size="sm" onClick={() => download(t.id, 'foxmail')}>
+                            Mac 档案
+                          </Button>
+                          <Button size="sm" onClick={() => download(t.id, 'windows')}>
+                            Windows 包
+                          </Button>
+                          {!isWin && (
+                            <Button
+                              size="sm"
+                              variant="success"
+                              disabled={importMut.isPending}
+                              onClick={() => setImportTargets([t])}
+                            >
+                              导入 Foxmail
+                            </Button>
+                          )}
+                          <Button
+                            size="sm"
+                            onClick={() => actionMut.mutate({ id: t.id, action: 'reveal' })}
+                          >
+                            定位
+                          </Button>
+                        </>
+                      )}
+                      {(status === '3' ||
+                        status === '5' ||
+                        (status === '2' && t.fail_count > 0)) && (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={() => {
+                            setRetryTask(t);
+                            setRetryForm({
+                              mailbox: t.mailbox,
+                              password: '',
+                              host: t.imap_host || 'imap.exmail.qq.com',
+                              port: t.imap_port || 993,
+                            });
+                          }}
+                        >
+                          重试
+                        </Button>
+                      )}
+                      {t.retry_count > 0 && (
+                        <Button size="sm" onClick={() => setRetryLogTask(t)}>
+                          重试记录
+                        </Button>
+                      )}
+                      {['2', '3', '5'].includes(status) && (
+                        <Button
+                          size="sm"
+                          variant="softDanger"
+                          onClick={() => {
+                            setDeleteTask(t);
+                            setDeleteFiles(false);
+                          }}
+                        >
+                          删除
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  {(status === '1' ||
+                    status === '4' ||
+                    status === '2' ||
+                    status === '5' ||
+                    status === '3') && (
+                    <div className="mt-3">
+                      <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs text-fg-muted">
+                        <span>
+                          {statItems.length > 0 && (
+                            <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                              {statItems.map((item, idx) => (
+                                <Fragment key={item.key}>
+                                  {idx > 0 && <span className="text-fg-muted">·</span>}
+                                  <Tooltip content={item.hint}>
+                                    <span className="cursor-help border-b border-dashed border-slate-300/80 dark:border-slate-600/80">
+                                      {item.value}
+                                    </span>
+                                  </Tooltip>
+                                </Fragment>
+                              ))}
+                            </span>
+                          )}
+                          {t.fail_count > 0 && status !== '3' && (
+                            <span className="ml-2 text-amber-600 dark:text-amber-400">
+                              · {t.fail_count} 封没下到
+                            </span>
+                          )}
+                        </span>
+                        <span className="font-medium text-fg">{pct.toFixed(0)}%</span>
+                      </div>
+                      <ProgressBar
+                        value={pct}
+                        tone={
+                          status === '2'
+                            ? 'green'
+                            : status === '3'
+                              ? 'red'
+                              : status === '4'
+                                ? 'amber'
+                                : 'blue'
+                        }
+                      />
+                      {t.current_folder && active && (
+                        <div className="mt-1 text-xs text-fg-muted">当前：{t.current_folder}</div>
+                      )}
+                      {t.error_msg && (
+                        <div
+                          className={
+                            'mt-2 rounded-md px-2.5 py-1.5 text-xs leading-relaxed ' +
+                            (status === '3'
+                              ? 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'
+                              : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300')
+                          }
+                        >
+                          {t.error_msg}
+                        </div>
+                      )}
+                      {t.foxmail_profile && (
+                        <div className="mt-2 text-xs text-emerald-700 dark:text-emerald-300">
+                          已导入 Foxmail：{t.foxmail_profile}（{t.foxmail_time}，{t.foxmail_mails}{' '}
+                          封）
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {(status === '1' ||
+                    status === '2' ||
+                    status === '4' ||
+                    status === '3' ||
+                    status === '5') && (
+                    <div className="mt-2">
+                      <button
+                        className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                        onClick={() => toggleFolders(t)}
+                      >
+                        {isExpanded ? '收起各文件夹进度' : '各文件夹进度'}
+                      </button>
+                      {isExpanded && (
+                        <div className="mt-2 space-y-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 p-3">
+                          {fRows.length === 0 && (
+                            <div className="text-xs text-fg-muted">
+                              暂无文件夹统计（任务可能还未开始或未统计到）。
+                            </div>
+                          )}
+                          {fRows.map(f => {
+                            const fp =
+                              f.mail_total > 0
+                                ? f.size_total > 0
+                                  ? (f.size_done / f.size_total) * 100
+                                  : (f.mail_done / f.mail_total) * 100
+                                : 0;
+                            return (
+                              <div
+                                key={f.raw}
+                                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1"
+                              >
+                                <div className="truncate text-xs text-fg-secondary">
+                                  {f.display || f.raw}
+                                </div>
+                                <div className="whitespace-nowrap text-xs tabular-nums text-fg-muted">
+                                  {f.mail_done}/{f.mail_total} 封 · {fmtSize(f.size_done)}/
+                                  {fmtSize(f.size_total)}
+                                </div>
+                                <div className="col-span-2">
+                                  <ProgressBar
+                                    value={fp}
+                                    className="h-1.5"
+                                    tone={fp >= 100 ? 'green' : 'blue'}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Card>
+
+      <Modal
+        open={!!retryTask}
+        title={`重试归档 · ${retryTask?.mailbox || ''}`}
+        onClose={() => setRetryTask(null)}
+        footer={
+          <>
+            <Button onClick={() => setRetryTask(null)}>取消</Button>
+            <Button
+              variant="primary"
+              disabled={!retryForm.password || retryMut.isPending}
+              onClick={() => retryMut.mutate()}
+            >
+              {retryMut.isPending ? '提交中…' : '开始重试'}
+            </Button>
+          </>
+        }
+      >
+        <p className="mb-3 text-sm leading-relaxed text-fg-secondary">
+          出于安全考虑，邮箱密码不会保存。重试需要重新输入密码；已下载的邮件会自动跳过，只补抓没下到的部分。
+        </p>
+        <div className="space-y-3">
+          <Field label="邮箱密码 / 授权码">
+            <Input
+              type="password"
+              value={retryForm.password}
+              onChange={e => setRetryForm({ ...retryForm, password: e.target.value })}
+              autoComplete="off"
+              autoFocus
+            />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="IMAP 服务器">
+              <Input
+                value={retryForm.host}
+                onChange={e => setRetryForm({ ...retryForm, host: e.target.value })}
+              />
+            </Field>
+            <Field label="端口">
+              <Input
+                type="number"
+                value={retryForm.port}
+                onChange={e => setRetryForm({ ...retryForm, port: Number(e.target.value) })}
+              />
+            </Field>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={!!retryLogTask}
+        title={`重试记录 · ${retryLogTask?.mailbox || ''}`}
+        width="max-w-3xl"
+        onClose={() => setRetryLogTask(null)}
+        footer={<Button onClick={() => setRetryLogTask(null)}>关闭</Button>}
+      >
+        {retriesLoading ? (
+          <Empty text="加载中…" />
+        ) : !retriesData?.items?.length ? (
+          <Empty text="这个任务没有重试记录" />
+        ) : (
+          <div className="max-h-[60vh] overflow-auto rounded-lg border border-slate-200 dark:border-slate-700">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-fg-muted dark:bg-slate-800/70">
+                <tr>
+                  <th className="whitespace-nowrap px-2.5 py-2 font-medium">时间</th>
+                  <th className="px-2.5 py-2 font-medium">类型</th>
+                  <th className="px-2.5 py-2 font-medium">对象</th>
+                  <th className="whitespace-nowrap px-2.5 py-2 text-right font-medium">第几次</th>
+                  <th className="px-2.5 py-2 font-medium">原因 / 结果</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {(retriesData?.items || []).map(r => (
+                  <tr key={r.id}>
+                    <td className="whitespace-nowrap px-2.5 py-2 font-mono text-[11px] text-fg-muted">
+                      {r.at ? r.at.slice(5) : '-'}
+                    </td>
+                    <td className="whitespace-nowrap px-2.5 py-2 text-fg-secondary">
+                      {r.kind || '-'}
+                    </td>
+                    <td
+                      className="max-w-[180px] truncate px-2.5 py-2 font-mono text-[11px] text-fg-secondary"
+                      title={r.target}
+                    >
+                      {r.target || '-'}
+                    </td>
+                    <td className="whitespace-nowrap px-2.5 py-2 text-right tabular-nums text-fg-muted">
+                      {r.attempt} / {r.total}
+                    </td>
+                    <td className="px-2.5 py-2 text-fg-secondary">
+                      {r.result && (
+                        <Badge tone={/成功|恢复/.test(r.result) ? 'green' : 'amber'}>
+                          {r.result}
+                        </Badge>
+                      )}
+                      {r.message && (
+                        <span className="ml-1 break-all text-[11px] text-fg-muted">
+                          {r.message}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Modal>
+
+      <Confirm
+        open={!!importTargets}
+        title="导入 Foxmail"
+        confirmText={importMut.isPending ? '导入中…' : `确认导入（${importTargets?.length || 0}）`}
+        message={`将把以下 ${importTargets?.length || 0} 个归档导入本机 Foxmail：`}
+        onCancel={() => {
+          if (!importMut.isPending) setImportTargets(null);
+        }}
+        onConfirm={() => {
+          if (!importTargets || importMut.isPending) return;
+          importMut.mutate(importTargets.map(t => t.id));
+        }}
+      >
+        <ul className="mt-2 max-h-48 space-y-1 overflow-auto text-xs font-mono text-fg-secondary">
+          {(importTargets || []).map(t => (
+            <li key={t.id}>· {t.mailbox}</li>
+          ))}
+        </ul>
+        <p className="mt-3 text-xs leading-relaxed text-fg-muted">
+          每个归档会在 Foxmail 生成独立账号，还原原文件夹结构；导入前会自动退出
+          Foxmail，完成后重新打开。同名真实账号不会被覆盖。
+        </p>
+      </Confirm>
+
+      <Confirm
+        open={!!deleteTask}
+        title="删除归档任务"
+        danger
+        confirmText="确认删除"
+        message={`将删除归档任务记录「${deleteTask?.mailbox || ''}」，此操作不可撤销。`}
+        onCancel={() => setDeleteTask(null)}
+        onConfirm={() => deleteMut.mutate()}
+      >
+        <label className="mt-3 flex cursor-pointer items-center gap-2 text-sm text-fg-secondary">
+          <input
+            type="checkbox"
+            className="h-4 w-4 accent-red-600"
+            checked={deleteFiles}
+            onChange={e => setDeleteFiles(e.target.checked)}
+          />
+          同时删除磁盘上的归档 zip 与平铺包（不可恢复）
+        </label>
+      </Confirm>
+    </div>
+  );
+}

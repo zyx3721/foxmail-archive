@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Foxmail Archive · 邮箱归档与备份库</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('foxmail-archive-theme');
+          var dark =
+            saved === 'dark' ||
+            (!saved &&
+              window.matchMedia &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches);
+          if (dark) document.documentElement.classList.add('dark');
+        } catch (e) {
+          /* ignore */
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>请启用浏览器 JavaScript 后使用本工具。</noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

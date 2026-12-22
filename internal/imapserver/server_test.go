@@ -1,0 +1,134 @@
+package imapserver
+
+import (
+	"bufio"
+	"fmt"
+	"net"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"foxmail-archive/internal/foxmailprofile"
+)
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	return port
+}
+
+func readUntilTagged(t *testing.T, r *bufio.Reader, conn net.Conn, tag string) string {
+	t.Helper()
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var sb strings.Builder
+	for {
+		line, err := r.ReadString('\n')
+		if len(line) > 0 {
+			sb.WriteString(line)
+		}
+		if err != nil {
+			return sb.String()
+		}
+		if strings.HasPrefix(line, tag+" ") {
+			return sb.String()
+		}
+	}
+}
+
+func TestReadOnlyImapFlow(t *testing.T) {
+	backup := t.TempDir()
+	acc := filepath.Join(backup, "acc@example.com")
+	b, err := foxmailprofile.Open(acc, "acc@example.com", []foxmailprofile.Folder{
+		{Raw: "INBOX", Display: "收件箱"},
+		{Raw: "Other/团队", Display: "其他文件夹/团队"},
+	}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw1 := []byte("From: Zhang <a@b.com>\r\nTo: c@d.com\r\nSubject: =?UTF-8?B?5rWL6K+V5Li76aKY?=\r\nDate: Mon, 21 Dec 2026 10:30:00 +0800\r\nMessage-ID: <m1@x>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nhello body\r\n")
+	raw2 := []byte("From: x@y.com\r\nTo: z@w.com\r\nSubject: second\r\nDate: Tue, 22 Dec 2026 11:00:00 +0800\r\nMessage-ID: <m2@x>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nsecond body\r\n")
+	if ok, err := b.AddMail("收件箱", raw1); !ok || err != nil {
+		t.Fatalf("add1: %v %v", ok, err)
+	}
+	if ok, err := b.AddMail("其他文件夹/团队", raw2); !ok || err != nil {
+		t.Fatalf("add2: %v %v", ok, err)
+	}
+	if _, _, err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := NewService(func() string { return backup })
+	port, err := svc.Start(freePort(t), "secret")
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer svc.Stop()
+
+	conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	r := bufio.NewReader(conn)
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	greet, err := r.ReadString('\n')
+	if err != nil || !strings.HasPrefix(greet, "* OK") {
+		t.Fatalf("greeting: %q %v", greet, err)
+	}
+
+	send := func(tag, cmd string) string {
+		if _, err := conn.Write([]byte(tag + " " + cmd + "\r\n")); err != nil {
+			t.Fatalf("write %s: %v", cmd, err)
+		}
+		return readUntilTagged(t, r, conn, tag)
+	}
+
+	if out := send("a1", `LOGIN "acc@example.com" "wrong"`); !strings.Contains(out, "a1 NO") {
+		t.Fatalf("bad login should fail: %s", out)
+	}
+	if out := send("a2", `LOGIN "acc@example.com" "secret"`); !strings.Contains(out, "a2 OK") {
+		t.Fatalf("login failed: %s", out)
+	}
+	out := send("a3", `LIST "" "*"`)
+	if !strings.Contains(out, `"INBOX"`) || !strings.Contains(out, `"/"`) {
+		t.Fatalf("LIST output: %s", out)
+	}
+	// Chinese folder name must be modified UTF-7 on the wire.
+	if !strings.Contains(out, "&") {
+		t.Fatalf("expected UTF-7 encoded folder in LIST: %s", out)
+	}
+	out = send("a4", `SELECT "INBOX"`)
+	if !strings.Contains(out, "* 1 EXISTS") {
+		t.Fatalf("SELECT output: %s", out)
+	}
+	out = send("a5", `UID SEARCH ALL`)
+	if !strings.Contains(out, "* SEARCH 1") {
+		t.Fatalf("SEARCH output: %s", out)
+	}
+	out = send("a6", `UID FETCH 1 (UID BODY.PEEK[] RFC822.SIZE INTERNALDATE)`)
+	if !strings.Contains(out, "UID 1") || !strings.Contains(out, string(raw1)) {
+		t.Fatalf("FETCH body missing raw mail: %s", out)
+	}
+	out = send("a7", `UID FETCH 1 (ENVELOPE BODYSTRUCTURE)`)
+	if !strings.Contains(out, "ENVELOPE") || !strings.Contains(out, "BODYSTRUCTURE") || strings.Contains(out, "a7 BAD") {
+		t.Fatalf("ENVELOPE/BODYSTRUCTURE output: %s", out)
+	}
+	out = send("a8", `APPEND "INBOX" (\Seen) "x"`)
+	if !strings.Contains(out, "a8 NO") {
+		t.Fatalf("APPEND must be refused: %s", out)
+	}
+	out = send("a9", `LOGOUT`)
+	if !strings.Contains(out, "BYE") {
+		t.Fatalf("LOGOUT: %s", out)
+	}
+	st := svc.State()
+	if logins, _ := st["stats"].(Stats); logins.Logins < 1 {
+		t.Fatalf("stats not updated: %+v", st["stats"])
+	}
+}

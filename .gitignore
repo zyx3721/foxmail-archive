@@ -1,0 +1,46 @@
+# 运行时数据（含真实邮件内容，不进仓库）
+/data/
+/archive/
+/tmp/
+/dist/
+/backup/
+*.log
+
+# 前端
+web/node_modules/
+web/.vite/
+node_modules/
+# 前端构建产物（cd web && npm run build 生成，不入库）
+internal/webui/dist/
+
+# Go 与编辑器
+*.exe
+*.test
+*.out
+.air.toml
+.idea/
+.vscode/
+.DS_Store
+
+# AI 编辑器配置
+.zcode/
+.claude/
+.trae/
+.codebuddy/
+.cursor/
+.copilot/
+.aider*
+.codeium/
+.tabnine/
+.codex/
+.supermaven/
+.windsurf/
+.zed/
+continue/
+.github/copilot/
+.codex-cache/
+.codegraph/
+.playwright-mcp/
+.playwright-cli/
+AGENTS.md
+CLAUDE.md

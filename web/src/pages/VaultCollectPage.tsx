@@ -1,0 +1,258 @@
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, CollectAccount, CollectStatus, fmtSize } from '../api';
+import {
+  Badge,
+  Button,
+  Card,
+  Empty,
+  Field,
+  Input,
+  ProgressBar,
+  statusTone,
+  Textarea,
+  useToast,
+} from '../ui';
+
+const ACCOUNT_STATUS: Record<string, string> = {
+  waiting: '排队中',
+  running: '采集中',
+  success: '已完成',
+  fail: '失败',
+  cancelled: '已停止',
+};
+
+function accountPercent(a: CollectAccount): number {
+  let done = 0;
+  let total = 0;
+  for (const f of a.folders || []) {
+    done += f.done;
+    total += f.total;
+  }
+  if (total > 0) return Math.min(100, (done / total) * 100);
+  if (a.status === 'success') return 100;
+  return 0;
+}
+
+export default function VaultCollectPage() {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const [text, setText] = useState('');
+  const [password, setPassword] = useState('');
+  const [host, setHost] = useState('imap.exmail.qq.com');
+  const [port, setPort] = useState(993);
+  const [restart, setRestart] = useState(false);
+
+  const statusQ = useQuery({
+    queryKey: ['collectStatus'],
+    queryFn: () => api<CollectStatus>('/vault/collect/status'),
+    refetchInterval: 2000,
+  });
+  const job = statusQ.data?.job || null;
+  const running = statusQ.data?.running || false;
+
+  const startMut = useMutation({
+    mutationFn: () =>
+      api('/vault/collect', {
+        body: {
+          text,
+          password,
+          host: host.trim(),
+          port: Number(port) || 993,
+          restart,
+        },
+      }),
+    onSuccess: () => {
+      toast('采集任务已启动，按顺序逐账号执行', 'ok');
+      setPassword('');
+      qc.invalidateQueries({ queryKey: ['collectStatus'] });
+    },
+    onError: (e: Error) => toast(e.message, 'err'),
+  });
+
+  const cancelMut = useMutation({
+    mutationFn: () => api('/vault/collect/cancel', { method: 'POST', body: {} }),
+    onSuccess: () => toast('已发送停止请求，已采部分会保留', 'ok'),
+    onError: (e: Error) => toast(e.message, 'err'),
+  });
+
+  return (
+    <div className="space-y-4">
+      <Card
+        title="备份库采集"
+        extra={
+          <span className="text-xs text-fg-muted">
+            直连 IMAP 把整个邮箱抓成 Foxmail 账号目录；不登录 Foxmail、不写服务器
+          </span>
+        }
+      >
+        <div className="grid gap-4 lg:grid-cols-5">
+          <Field
+            className="lg:col-span-3"
+            label="要采集的邮箱（一行一个，逗号/空格/分号分隔也可）"
+            hint="同一批可用统一密码；某个账号密码不同，请拆成另一批或使用命令行。采集结果写入「备份库目录」，可在设置里查看当前目录。"
+          >
+            <Textarea
+              rows={8}
+              value={text}
+              onChange={e => setText(e.target.value)}
+              placeholder={'zhangsan@sunline.cn\nlisi@sunline.cn\nwangwu@sunline.cn'}
+              className="font-mono text-xs"
+            />
+          </Field>
+          <div className="space-y-3 lg:col-span-2">
+            <Field label="统一密码 / 客户端授权码" hint="仅内存使用，不落盘、不写日志">
+              <Input
+                type="password"
+                value={password}
+                onChange={e => setPassword(e.target.value)}
+                autoComplete="off"
+              />
+            </Field>
+            <div className="grid grid-cols-3 gap-2">
+              <Field label="IMAP 服务器" className="col-span-2">
+                <Input value={host} onChange={e => setHost(e.target.value)} />
+              </Field>
+              <Field label="端口">
+                <Input type="number" value={port} onChange={e => setPort(Number(e.target.value))} />
+              </Field>
+            </div>
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-fg-secondary">
+              <input
+                type="checkbox"
+                className="h-4 w-4 accent-blue-600"
+                checked={restart}
+                onChange={e => setRestart(e.target.checked)}
+              />
+              忽略之前中断的部分，重新采集
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="primary"
+                disabled={running || startMut.isPending || !text.trim() || !password}
+                onClick={() => startMut.mutate()}
+              >
+                {startMut.isPending ? '提交中…' : running ? '正在采集中…' : '开始采集'}
+              </Button>
+              {running && (
+                <Button
+                  variant="softDanger"
+                  disabled={cancelMut.isPending}
+                  onClick={() => cancelMut.mutate()}
+                >
+                  停止
+                </Button>
+              )}
+            </div>
+            <div className="rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 p-2.5 text-xs leading-relaxed text-fg-muted">
+              说明：采集生成的是 Foxmail for Mac 账号目录格式。Windows 上采到备份库后，请在「灌入
+              Foxmail」启动本机只读 IMAP 服务， 让 Windows 版 Foxmail
+              自己把邮件收进去。中断后再次采集默认从已采部分继续。
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      <Card
+        title="任务进度"
+        extra={
+          job ? (
+            <div className="flex items-center gap-2">
+              <Badge tone={statusTone(job.status)}>
+                {ACCOUNT_STATUS[job.status] || job.status}
+              </Badge>
+              {job.current && <span className="text-xs text-fg-muted">当前：{job.current}</span>}
+            </div>
+          ) : null
+        }
+      >
+        {!job && <Empty text="还没有采集任务。粘贴邮箱名单、填写统一密码后开始。" />}
+        {job && (
+          <div className="space-y-3">
+            <div className="text-xs text-fg-muted">
+              开始 {job.started}
+              {job.finished ? ` · 结束 ${job.finished}` : ''} · {job.host}:{job.port}
+            </div>
+            {job.error && job.status !== 'partial' && (
+              <div className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-xs leading-relaxed text-red-700 dark:text-red-300">
+                {job.error}
+              </div>
+            )}
+            <div className="space-y-3">
+              {(job.accounts || []).map(a => {
+                const pct = accountPercent(a);
+                return (
+                  <div
+                    key={a.email}
+                    className="rounded-lg border border-slate-200 dark:border-slate-700 p-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-sm font-medium text-fg">{a.email}</span>
+                        <Badge tone={statusTone(a.status)}>
+                          {ACCOUNT_STATUS[a.status] || a.status}
+                        </Badge>
+                        <span className="text-xs text-fg-muted">
+                          {a.folders_done}/{a.folders_total} 文件夹 · {a.mails} 封 ·{' '}
+                          {fmtSize(a.bytes)}
+                        </span>
+                        {a.failed > 0 && <Badge tone="amber">{a.failed} 封失败</Badge>}
+                      </div>
+                      <span className="text-xs font-medium text-fg-muted">{pct.toFixed(0)}%</span>
+                    </div>
+                    <div className="mt-2">
+                      <ProgressBar
+                        value={pct}
+                        tone={
+                          a.status === 'success' ? 'green' : a.status === 'fail' ? 'red' : 'blue'
+                        }
+                      />
+                    </div>
+                    {a.error && (
+                      <div
+                        className={
+                          'mt-2 rounded-md px-2.5 py-1.5 text-xs leading-relaxed ' +
+                          (a.status === 'fail'
+                            ? 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'
+                            : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300')
+                        }
+                      >
+                        {a.error}
+                      </div>
+                    )}
+                    {a.folders && a.folders.length > 0 && (
+                      <div className="mt-2 grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
+                        {a.folders.map((f, i) => {
+                          const fp = f.total > 0 ? (f.done / f.total) * 100 : 0;
+                          return (
+                            <div
+                              key={i}
+                              className="rounded-md border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 px-2.5 py-1.5"
+                            >
+                              <div className="flex items-center justify-between gap-2 text-xs">
+                                <span className="truncate text-fg-secondary">{f.name}</span>
+                                <span className="whitespace-nowrap tabular-nums text-fg-muted">
+                                  {f.done}/{f.total}
+                                  {f.total === 0 ? ' 空' : ''}
+                                </span>
+                              </div>
+                              <ProgressBar
+                                value={fp}
+                                className="mt-1 h-1"
+                                tone={f.total > 0 && f.done >= f.total ? 'green' : 'blue'}
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}

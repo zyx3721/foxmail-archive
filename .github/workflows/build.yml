@@ -1,0 +1,171 @@
+name: CI/CD
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: 设置 Go 环境
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.20.14'
+          cache-dependency-path: go.sum
+
+      - name: 设置 Node 环境
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: 构建前端
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: 运行 Go 测试
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: 生成版本号
+        id: version
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            if [[ "$VERSION" =~ (alpha|beta|rc|pre) ]]; then
+              IS_PRERELEASE="true"
+              echo "📦 检测到预发布版本: v${VERSION}"
+            else
+              IS_PRERELEASE="false"
+              echo "🚀 正式版本: v${VERSION}"
+            fi
+          else
+            VERSION="1.0.0-dev.${GITHUB_RUN_NUMBER}"
+            IS_PRERELEASE="true"
+            echo "🔧 手动构建版本: ${VERSION}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "build_version=v${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+
+      - name: 交叉编译并打包 Windows / macOS
+        id: build
+        run: |
+          BUILD_COMMIT=$(git rev-parse --short HEAD)
+          BUILD_DATE=$(TZ=CST-8 date +"%Y-%m-%dT%H:%M:%S%:z")
+          BUILD_VERSION="${{ steps.version.outputs.build_version }}"
+          LDFLAGS="-s -w -X foxmail-archive/internal/buildinfo.Version=${BUILD_VERSION} -X foxmail-archive/internal/buildinfo.Commit=${BUILD_COMMIT} -X foxmail-archive/internal/buildinfo.BuildDate=${BUILD_DATE}"
+          echo "🔖 构建信息: ${BUILD_VERSION} (${BUILD_COMMIT}, ${BUILD_DATE})"
+          mkdir -p dist
+
+          echo "🔨 编译 Windows AMD64..."
+          mkdir -p dist/windows_amd64
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="${LDFLAGS}" -o dist/windows_amd64/foxmail-archive.exe ./cmd/foxmail-archive
+          cp packaging/windows/使用说明.txt dist/windows_amd64/
+          VERSION="${VERSION}" python3 - <<'PY'
+          import os, zipfile
+          version = os.environ["VERSION"]
+          pkg_dir = "dist/windows_amd64"
+          out_zip = f"dist/foxmail-archive_{version}_windows_amd64.zip"
+          with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED) as zf:
+              for root, _dirs, files in os.walk(pkg_dir):
+                  for name in sorted(files):
+                      full = os.path.join(root, name)
+                      zf.write(full, os.path.relpath(full, "dist"))
+          PY
+          rm -rf dist/windows_amd64
+
+          for ARCH in amd64 arm64; do
+            echo "🔨 编译 macOS ${ARCH}..."
+            PKG="darwin_${ARCH}"
+            mkdir -p "dist/${PKG}"
+            GOOS=darwin GOARCH="${ARCH}" CGO_ENABLED=0 go build -trimpath -ldflags="${LDFLAGS}" -o "dist/${PKG}/foxmail-archive" ./cmd/foxmail-archive
+            chmod +x "dist/${PKG}/foxmail-archive"
+            cp packaging/macos/启动.command "dist/${PKG}/启动.command"
+            chmod +x "dist/${PKG}/启动.command"
+            cp packaging/macos/foxmail-backup-macos.sh "dist/${PKG}/foxmail-backup-macos.sh"
+            chmod +x "dist/${PKG}/foxmail-backup-macos.sh"
+            cp packaging/macos/使用说明.txt "dist/${PKG}/使用说明.txt"
+            tar -czf "dist/foxmail-archive_${VERSION}_${PKG}.tar.gz" -C dist "${PKG}"
+            rm -rf "dist/${PKG}"
+          done
+
+          echo "✅ 编译完成"
+          echo "commit=${BUILD_COMMIT}" >> "$GITHUB_OUTPUT"
+          echo "build_date=${BUILD_DATE}" >> "$GITHUB_OUTPUT"
+
+      - name: 生成发布产物校验和
+        run: |
+          mkdir -p release-assets
+          sha256sum dist/*.zip dist/*.tar.gz | sed -E 's#dist/##' > release-assets/SHA256SUMS
+          cat release-assets/SHA256SUMS
+
+      - name: 上传构建产物
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: foxmail-archive_${{ steps.version.outputs.version }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+            release-assets/SHA256SUMS
+          if-no-files-found: error
+
+      - name: 生成 Changelog
+        id: changelog
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
+          if [ -n "$PREV_TAG" ]; then
+            COMMITS=$(git log $PREV_TAG..HEAD --pretty=format:"- %s (%h)" --no-merges)
+          else
+            COMMITS=$(git log --pretty=format:"- %s (%h)" --no-merges -10)
+          fi
+          cat > release_notes.md << EOF
+          ## 🎉 foxmail-archive v${VERSION} 发布
+
+          ### 📋 构建信息
+          - **版本**: v${VERSION}
+          - **Commit**: ${GITHUB_SHA:0:7}
+          - **构建时间**: $(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+          ### 📝 更新内容
+          ${COMMITS}
+
+          ### 📦 二进制下载
+          - Windows AMD64（Win7 SP1 64 位及以上）: \`foxmail-archive_${VERSION}_windows_amd64.zip\`
+          - macOS AMD64: \`foxmail-archive_${VERSION}_darwin_amd64.tar.gz\`
+          - macOS ARM64: \`foxmail-archive_${VERSION}_darwin_arm64.tar.gz\`
+
+          ### 🔐 校验和
+          下载 \`SHA256SUMS\` 和对应产物后，执行 \`sha256sum -c SHA256SUMS\` 验证文件完整性。
+          EOF
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: 创建 GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v3
+        with:
+          body_path: release_notes.md
+          draft: false
+          prerelease: ${{ steps.version.outputs.is_prerelease == 'true' }}
+          generate_release_notes: false
+          files: |
+            dist/*.zip
+            dist/*.tar.gz
+            release-assets/SHA256SUMS

@@ -1,0 +1,42 @@
+Foxmail Archive —— 邮箱归档与 Foxmail 备份库（macOS）
+================================================
+
+【怎么运行】
+1. 把本目录解压到可写位置（例如「下载」或「应用程序」）。
+2. 双击「启动.command」，会启动本机服务并自动打开浏览器（默认 http://127.0.0.1:8765）。
+   首次打开若被 Gatekeeper 拦截：右键「启动.command」→ 打开；或在终端执行
+   xattr -dr com.apple.quarantine . 之后再双击。
+   也可以在终端里直接运行：./foxmail-archive
+3. 也可以带参数启动：./foxmail-archive --port 9000 --no-browser
+
+【系统要求】
+- 支持 macOS 10.15 及以上的 Intel / Apple Silicon（包内分 amd64 与 arm64 两个版本）。
+- 浏览器建议使用较新版本的 Chrome / Edge / Safari。
+
+【数据目录】
+固定在本目录下 data/，归档默认在 archive/，备份库默认在 backup/；请保持该目录可写，不要删除。
+Foxmail 数据目录未设置时自动探测；探测不到时请在「设置」里手动填写。
+历史数据升级：把旧 data/ 复制到本目录后启动，程序会先自动备份再兼容迁移。
+
+【主要功能】
+- 邮箱预检 / 归档任务 / 批量归档 / 邮件浏览与全文检索
+- 备份库采集（直连 IMAP 抓成 Foxmail 账号目录）
+- Foxmail 账号 与 备份库 之间的存档 / 还原 / 改名 / 删除
+- 「导入 Foxmail」：仅 macOS 可用，一键把归档生成到 Foxmail 的 Profiles 并重启 Foxmail
+- 「灌入 Foxmail」：启动本机只读 IMAP 服务，让 Foxmail 自己收信（Windows 版 Foxmail 同样可用）
+- 操作记录 / 设置
+
+【整目录备份脚本（可选）】
+包内的 foxmail-backup-macos.sh 可在终端备份 / 恢复整个 Foxmail 数据目录
+（含 Preferences 与所有账号，适合迁移或整机备份）：
+  bash foxmail-backup-macos.sh                      备份到 ~/Desktop/Foxmail备份_<时间>
+  bash foxmail-backup-macos.sh /Volumes/U盘/fox    备份到指定目录
+  bash foxmail-backup-macos.sh list <备份目录>      查看备份中的账号与邮件数
+  bash foxmail-backup-macos.sh restore <备份目录>   从备份恢复（现有数据先改名留底）
+运行前请完全退出 Foxmail（Cmd+Q）；备份包含完整邮件内容，请妥善保管。
+
+【安全提醒】
+邮箱密码只存在于本次请求与任务运行期间的内存中，不写入数据库、归档包、日志或 Foxmail 配置。
+控制台只监听 127.0.0.1（仅本机可访问）。
+
+更详细的操作说明请查看项目仓库 docs/使用指南.md。
