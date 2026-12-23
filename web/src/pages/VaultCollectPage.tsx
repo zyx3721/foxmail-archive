@@ -128,6 +128,16 @@ export default function VaultCollectPage() {
     onError: (e: Error) => toast(e.message, 'err'),
   });
 
+  const removeAccountMut = useMutation({
+    mutationFn: (v: { id: string; email: string }) =>
+      api('/vault/collect/delete', { method: 'POST', body: { id: v.id, emails: [v.email] } }),
+    onSuccess: () => {
+      toast('已删除邮箱', 'ok');
+      qc.invalidateQueries({ queryKey: ['collectStatus'] });
+    },
+    onError: (e: Error) => toast(e.message, 'err'),
+  });
+
   const resumeMut = useMutation({
     mutationFn: () => {
       if (!resumeTarget) throw new Error('没有可继续采集的邮箱');
@@ -313,6 +323,8 @@ export default function VaultCollectPage() {
                     {(job.accounts || []).map(a => {
                       const pct = accountPercent(a);
                       const isBusy = busyEmails.has(a.email.toLowerCase());
+                      const showFailedDelete = canResumeJob && a.status === 'fail';
+                      const showJobAccountDelete = canDeleteJob && a.resumable && !showFailedDelete;
                       return (
                         <div
                           key={a.email}
@@ -355,8 +367,28 @@ export default function VaultCollectPage() {
                                     继续采集
                                   </Button>
                                 ))}
-                              {canDeleteJob &&
-                                a.resumable &&
+                              {showFailedDelete &&
+                                (isBusy ? (
+                                  <Tooltip content="该邮箱正在其他任务中采集，暂不能删除">
+                                    <span>
+                                      <Button size="sm" variant="softDanger" disabled>
+                                        删除
+                                      </Button>
+                                    </span>
+                                  </Tooltip>
+                                ) : (
+                                  <Button
+                                    size="sm"
+                                    variant="softDanger"
+                                    disabled={removeAccountMut.isPending}
+                                    onClick={() =>
+                                      removeAccountMut.mutate({ id: job.id, email: a.email })
+                                    }
+                                  >
+                                    删除
+                                  </Button>
+                                ))}
+                              {showJobAccountDelete &&
                                 (isBusy ? (
                                   <Tooltip content="该邮箱正在其他任务中采集，暂不能删除">
                                     <span>

@@ -413,6 +413,17 @@ func (s *Service) mutate(job *CollectJob, fn func(j *CollectJob)) {
 
 // mutateAndFinish updates the job and closes done while holding jobMu, so a follow-up
 // ResumeCollect cannot start a new run before the old run has fully released done.
+// mutateForce updates the job and persists task state immediately.
+func (s *Service) mutateForce(job *CollectJob, fn func(j *CollectJob)) {
+	s.jobMu.Lock()
+	if job != nil {
+		fn(job)
+		s.saveCollectJobsLocked(true)
+	}
+	s.jobMu.Unlock()
+	s.notify("collect-updated")
+}
+
 func (s *Service) mutateAndFinish(job *CollectJob, fn func(j *CollectJob)) {
 	s.jobMu.Lock()
 	if job != nil {
@@ -557,7 +568,7 @@ func (s *Service) processAccount(job *CollectJob, idx int, acc *CollectAccount, 
 
 	fail := func(msg string) {
 		resumable := isResumableCollectError(msg)
-		s.mutate(job, func(j *CollectJob) {
+		s.mutateForce(job, func(j *CollectJob) {
 			a := j.Accounts[idx]
 			a.Status = "fail"
 			a.Error = msg
@@ -795,7 +806,7 @@ func (s *Service) processAccount(job *CollectJob, idx int, acc *CollectAccount, 
 		return
 	}
 	if cancelled {
-		s.mutate(job, func(j *CollectJob) {
+		s.mutateForce(job, func(j *CollectJob) {
 			a := j.Accounts[idx]
 			a.Status = "cancelled"
 			a.Error = "已停止（已采部分保留，可再次采集继续）"
@@ -805,7 +816,7 @@ func (s *Service) processAccount(job *CollectJob, idx int, acc *CollectAccount, 
 		return
 	}
 	if fatalErr != "" {
-		s.mutate(job, func(j *CollectJob) {
+		s.mutateForce(job, func(j *CollectJob) {
 			a := j.Accounts[idx]
 			a.Status = "fail"
 			a.Error = fatalErr + "（已采部分保留，可再次采集继续）"
@@ -824,7 +835,7 @@ func (s *Service) processAccount(job *CollectJob, idx int, acc *CollectAccount, 
 			return
 		}
 	}
-	s.mutate(job, func(j *CollectJob) {
+	s.mutateForce(job, func(j *CollectJob) {
 		a := j.Accounts[idx]
 		a.Status = "success"
 		a.Error = ""

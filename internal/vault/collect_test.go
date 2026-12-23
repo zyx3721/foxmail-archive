@@ -664,6 +664,101 @@ func TestDeleteCollectJobAndPartialDirs(t *testing.T) {
 	}
 }
 
+func TestDeleteFailedAccountFromNonDeletableJob(t *testing.T) {
+	svc, _ := newCollectTestService(t)
+	failJob := &CollectJob{
+		ID: "fail-only", Status: "fail",
+		Accounts: []*CollectAccount{{
+			Email: "bad@example.com", Status: "fail", Error: "备份库里已经有同名目录", Folders: []CollectFolder{},
+		}},
+		cancel: make(chan struct{}), done: make(chan struct{}),
+	}
+	mixedJob := &CollectJob{
+		ID: "mixed-partial", Status: "partial",
+		Accounts: []*CollectAccount{
+			{Email: "done@example.com", Status: "success", Folders: []CollectFolder{}},
+			{Email: "bad2@example.com", Status: "fail", Error: "备份库里已经有同名目录", Folders: []CollectFolder{}},
+		},
+		cancel: make(chan struct{}), done: make(chan struct{}),
+	}
+	svc.jobMu.Lock()
+	svc.recentJobs = []*CollectJob{failJob, mixedJob}
+	svc.jobMu.Unlock()
+
+	if err := svc.DeleteCollectJob("fail-only", nil); err == nil || !strings.Contains(err.Error(), "只有已停止") {
+		t.Fatalf("whole non-deletable job delete err=%v", err)
+	}
+	if err := svc.DeleteCollectJob("fail-only", []string{"bad@example.com"}); err != nil {
+		t.Fatalf("delete failed account: %v", err)
+	}
+	if recent, _ := svc.CollectStatus()["recent"].([]CollectJobView); len(recent) != 1 || recent[0].ID != "mixed-partial" {
+		t.Fatalf("single failed job should be removed: %+v", recent)
+	}
+	if err := svc.DeleteCollectJob("mixed-partial", []string{"done@example.com"}); err == nil ||
+		!strings.Contains(err.Error(), "不可删除") {
+		t.Fatalf("success account delete err=%v", err)
+	}
+	if err := svc.DeleteCollectJob("mixed-partial", []string{"bad2@example.com"}); err != nil {
+		t.Fatalf("delete failed account from mixed job: %v", err)
+	}
+	recent, _ := svc.CollectStatus()["recent"].([]CollectJobView)
+	if len(recent) != 1 || recent[0].ID != "mixed-partial" || len(recent[0].Accounts) != 1 ||
+		recent[0].Status != "success" || recent[0].Error != "" {
+		t.Fatalf("mixed job after removing failed account: %+v", recent)
+	}
+}
+
+func TestCollectRestoreKeepsMixedMultiAccountJobs(t *testing.T) {
+	cfg, _ := newCollectTestConfig(t)
+	svc1 := New(cfg, nil)
+	runningMixed := &CollectJob{
+		ID: "mixed-running", Status: "running", Started: "2026-12-23 14:00:00",
+		Host: "imap.exmail.qq.com", Port: 993,
+		Accounts: []*CollectAccount{
+			{Email: "done@example.com", Status: "success", Mails: 5, Folders: []CollectFolder{}},
+			{Email: "bad@example.com", Status: "fail", Error: "备份库里已经有同名目录", Folders: []CollectFolder{}},
+			{Email: "live@example.com", Status: "running", Mails: 3, Folders: []CollectFolder{}},
+		},
+		cancel: make(chan struct{}), done: make(chan struct{}),
+	}
+	stoppedMixed := &CollectJob{
+		ID: "mixed-stopped", Status: "fail", Deletable: true, Started: "2026-12-23 14:01:00",
+		Host: "imap.exmail.qq.com", Port: 993,
+		Accounts: []*CollectAccount{
+			{Email: "bad2@example.com", Status: "fail", Error: "备份库里已经有同名目录", Folders: []CollectFolder{}},
+			{Email: "stop2@example.com", Status: "cancelled", Error: "已停止", Resumable: true, Folders: []CollectFolder{}},
+		},
+		cancel: make(chan struct{}), done: make(chan struct{}),
+	}
+	svc1.jobMu.Lock()
+	svc1.recentJobs = []*CollectJob{runningMixed, stoppedMixed}
+	svc1.saveCollectJobsLocked(true)
+	svc1.jobMu.Unlock()
+
+	svc2 := New(cfg, nil)
+	recent, _ := svc2.CollectStatus()["recent"].([]CollectJobView)
+	if len(recent) != 2 {
+		t.Fatalf("mixed jobs should survive restart: %+v", recent)
+	}
+	byID := map[string]CollectJobView{}
+	for _, j := range recent {
+		byID[j.ID] = j
+	}
+	rm, ok := byID["mixed-running"]
+	if !ok || rm.Status != "partial" || !rm.Deletable || len(rm.Accounts) != 3 {
+		t.Fatalf("restored running mixed job: %+v", rm)
+	}
+	if rm.Accounts[0].Status != "success" || rm.Accounts[1].Status != "fail" ||
+		rm.Accounts[2].Status != "cancelled" || !rm.Accounts[2].Resumable {
+		t.Fatalf("mixed accounts should keep completed/failed and mark running interrupted: %+v", rm.Accounts)
+	}
+	sm, ok := byID["mixed-stopped"]
+	if !ok || len(sm.Accounts) != 2 || sm.Accounts[0].Status != "fail" ||
+		sm.Accounts[1].Status != "cancelled" || !sm.Accounts[1].Resumable {
+		t.Fatalf("restored stopped mixed job: %+v", sm)
+	}
+}
+
 func TestDeleteCollectAccountAndBusyGuard(t *testing.T) {
 	svc, backup := newCollectTestService(t)
 	partialA := filepath.Join(backup, ".collect-a@example.com.partial")

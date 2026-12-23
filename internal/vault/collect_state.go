@@ -99,20 +99,15 @@ func (s *Service) saveCollectJobsLocked(force bool) {
 }
 
 // collectJobPersistable reports whether a job should survive a service restart.
-// Terminal success/failed jobs are dropped; stopped/interrupted jobs and partial jobs
-// with resumable/cancelled accounts are kept for Continue in the original task.
+// Terminal success/failed jobs are dropped; running jobs, stopped/interrupted jobs and
+// jobs with active or cancelled accounts are kept (including mixed multi-account jobs).
 func collectJobPersistable(j *CollectJob) bool {
-	switch j.Status {
-	case "running", "cancelled":
+	if j.Deletable || j.Status == "running" {
 		return true
-	case "partial":
-		if j.Deletable {
+	}
+	for _, a := range j.Accounts {
+		if a.Status == "cancelled" || a.Status == "waiting" || a.Status == "running" {
 			return true
-		}
-		for _, a := range j.Accounts {
-			if a.Status == "cancelled" || a.Resumable {
-				return true
-			}
 		}
 	}
 	return false
@@ -386,25 +381,32 @@ func (s *Service) DeleteCollectJob(id string, emails []string) error {
 		s.jobMu.Unlock()
 		return errors.New("采集任务正在运行，请先停止")
 	}
-	if !job.Deletable {
-		s.jobMu.Unlock()
-		return errors.New("只有已停止或中断的任务可以删除")
-	}
 	deleteWholeJob := len(targets) == 0
 	var deleteEmails []string
 	if deleteWholeJob {
+		if !job.Deletable {
+			s.jobMu.Unlock()
+			return errors.New("只有已停止或中断的任务可以删除")
+		}
 		for _, a := range job.Accounts {
 			deleteEmails = append(deleteEmails, strings.ToLower(a.Email))
 		}
 	} else {
-		accounts := map[string]bool{}
+		accounts := map[string]*CollectAccount{}
 		for _, a := range job.Accounts {
-			accounts[strings.ToLower(a.Email)] = true
+			accounts[strings.ToLower(a.Email)] = a
 		}
 		for _, e := range targets {
-			if !accounts[e] {
+			a := accounts[e]
+			if a == nil {
 				s.jobMu.Unlock()
 				return fmt.Errorf("邮箱 %s 不在该采集任务中", e)
+			}
+			// Non-deletable jobs only allow removing failed/resumable/cancelled accounts,
+			// so a single failed mailbox can be cleaned without deleting the whole job.
+			if !job.Deletable && a.Status != "fail" && a.Status != "cancelled" && !a.Resumable {
+				s.jobMu.Unlock()
+				return fmt.Errorf("邮箱 %s 当前状态不可删除", a.Email)
 			}
 		}
 		deleteEmails = targets
