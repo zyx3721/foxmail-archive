@@ -291,6 +291,7 @@ export default function PushPage() {
       <div className="grid gap-4 lg:grid-cols-2">
         <Card
           title={`可以灌进去的账号（${accounts.length}）`}
+          className="flex h-[36rem] flex-col"
           extra={
             <div className="flex flex-wrap items-center justify-end gap-2">
               <label className="flex cursor-pointer items-center gap-1.5 text-xs text-fg-secondary">
@@ -313,9 +314,9 @@ export default function PushPage() {
               </Button>
             </div>
           }
-          bodyClassName="pb-8"
+          bodyClassName="flex min-h-0 flex-1 flex-col pb-8"
         >
-          <div className="mb-3 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 px-3 py-2 text-xs leading-relaxed text-fg-muted">
+          <div className="mb-3 shrink-0 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 px-3 py-2 text-xs leading-relaxed text-fg-muted">
             {!vault
               ? '正在检测平台…'
               : isWin
@@ -329,9 +330,11 @@ export default function PushPage() {
             )}
           </div>
           {accounts.length === 0 ? (
-            <Empty text="备份库里还没有含 messages.db + Mail/ 的账号目录。先在「备份库采集」或「Foxmail 账号 → 存档」准备账号。" />
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <Empty text="备份库里还没有含 messages.db + Mail/ 的账号目录。先在「备份库采集」或「Foxmail 账号 → 存档」准备账号。" />
+            </div>
           ) : (
-            <div className="space-y-2">
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
               {accounts.map(a => (
                 <div
                   key={a.name}
@@ -371,7 +374,7 @@ export default function PushPage() {
             </div>
           )}
           {ingestReport && (
-            <div className="mt-3 rounded-lg border border-slate-200 dark:border-slate-700 p-3">
+            <div className="mt-3 max-h-48 shrink-0 overflow-y-auto rounded-lg border border-slate-200 p-3 dark:border-slate-700">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-medium text-fg">批量灌入结果</span>
                 <span className="text-xs text-fg-muted">
@@ -420,6 +423,7 @@ export default function PushPage() {
 
         <Card
           title="服务日志"
+          className="flex h-[36rem] flex-col"
           extra={
             <div className="flex items-center gap-3">
               <span className="text-xs text-fg-muted">最近 {state.log?.length ?? 0} 条</span>
@@ -432,11 +436,11 @@ export default function PushPage() {
               </button>
             </div>
           }
-          bodyClassName="pb-8"
+          bodyClassName="flex min-h-0 flex-1 flex-col pb-8"
         >
           <pre
             ref={logRef}
-            className="h-72 overflow-auto rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-[11px] leading-relaxed text-fg-secondary dark:border-slate-700 dark:bg-slate-950 dark:text-gray-200"
+            className="min-h-0 flex-1 overflow-auto rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-[11px] leading-relaxed text-fg-secondary dark:border-slate-700 dark:bg-slate-950 dark:text-gray-200"
           >
             {(state.log || []).join('\n') || '暂无日志'}
           </pre>
