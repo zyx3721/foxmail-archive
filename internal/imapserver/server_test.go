@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -131,6 +132,33 @@ func TestReadOnlyImapFlow(t *testing.T) {
 	st := svc.State()
 	if logins, _ := st["stats"].(Stats); logins.Logins < 1 {
 		t.Fatalf("stats not updated: %+v", st["stats"])
+	}
+}
+
+func TestStateReleasesBackupDBHandle(t *testing.T) {
+	backup := t.TempDir()
+	acc := filepath.Join(backup, "locktest@example.com")
+	b, err := foxmailprofile.Open(acc, "locktest@example.com", []foxmailprofile.Folder{
+		{Raw: "INBOX", Display: "收件箱"},
+	}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte("From: a@b.com\r\nTo: c@d.com\r\nSubject: lock test\r\nDate: Mon, 21 Dec 2026 10:30:00 +0800\r\n\r\nbody\r\n")
+	if ok, err := b.AddMail("收件箱", raw); !ok || err != nil {
+		t.Fatalf("add mail: %v %v", ok, err)
+	}
+	if _, _, err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(func() string { return backup })
+	defer svc.Stop()
+	if st := svc.State(); st["accounts"] == nil {
+		t.Fatalf("unexpected state: %+v", st)
+	}
+	// On Windows an open SQLite handle prevents RemoveAll; State must close it before returning.
+	if err := os.RemoveAll(acc); err != nil {
+		t.Fatalf("backup directory still locked after State: %v", err)
 	}
 }
 

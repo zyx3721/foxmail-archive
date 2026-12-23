@@ -73,7 +73,6 @@ type Profile struct {
 	MailRoot string
 
 	mu          sync.Mutex
-	db          *sql.DB
 	folders     []Folder
 	mailsCache  map[int64][]*Mail
 	rawCache    map[int64][]byte
@@ -95,10 +94,7 @@ func (p *Profile) ok() bool {
 	return e1 == nil && !st1.IsDir() && e2 == nil && st2.IsDir()
 }
 
-func (p *Profile) connect() (*sql.DB, error) {
-	if p.db != nil {
-		return p.db, nil
-	}
+func (p *Profile) openDB() (*sql.DB, error) {
 	dsn := "file:" + filepath.ToSlash(p.DBPath) + "?mode=ro&immutable=1"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -113,17 +109,17 @@ func (p *Profile) connect() (*sql.DB, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	p.db = db
 	return db, nil
 }
 
 func (p *Profile) Close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.db != nil {
-		_ = p.db.Close()
-		p.db = nil
-	}
+	p.folders = nil
+	p.mailsCache = map[int64][]*Mail{}
+	p.rawCache = map[int64][]byte{}
+	p.rawOrder = nil
+	p.uidvalidity = 0
 }
 
 func (p *Profile) Folders() []Folder {
@@ -139,7 +135,7 @@ func (p *Profile) Folders() []Folder {
 		serial  int
 	}
 	var rows []row
-	if db, err := p.connect(); err == nil {
+	if db, err := p.openDB(); err == nil {
 		r, err := db.Query(`SELECT id, COALESCE(title,''), COALESCE(parentid,0), COALESCE(type,0), COALESCE(serial,0) FROM boxes`)
 		if err == nil {
 			for r.Next() {
@@ -150,6 +146,7 @@ func (p *Profile) Folders() []Folder {
 			}
 			r.Close()
 		}
+		_ = db.Close()
 	}
 	byParent := map[int64][]row{}
 	for _, x := range rows {
@@ -252,7 +249,7 @@ func (p *Profile) Mails(boxID int64) []*Mail {
 		return cached
 	}
 	var out []*Mail
-	db, err := p.connect()
+	db, err := p.openDB()
 	if err == nil {
 		rows, qerr := db.Query(`SELECT b.rowid, b.mail_id, COALESCE(m.size,0), COALESCE(m.date,0), COALESCE(m.readstat,0), COALESCE(m.star,0)
 			FROM mail_box_info b LEFT JOIN mailinfo m ON m.mailid = b.mail_id
@@ -291,6 +288,7 @@ func (p *Profile) Mails(boxID int64) []*Mail {
 				})
 			}
 		}
+		_ = db.Close()
 	}
 	p.mailsCache[boxID] = out
 	return out
