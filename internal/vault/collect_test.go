@@ -545,8 +545,21 @@ func TestCollectPersistSkipsCompletedJobs(t *testing.T) {
 		Accounts: []*CollectAccount{{Email: "stopped@example.com", Status: "cancelled", Resumable: true, Error: "任务已停止", Folders: []CollectFolder{}}},
 		cancel:   make(chan struct{}), done: make(chan struct{}),
 	}
+	failedJob := &CollectJob{
+		ID: "failed-1", Status: "fail", Started: "2026-12-23 12:02:00", Host: "imap.exmail.qq.com", Port: 993,
+		Accounts: []*CollectAccount{{Email: "failed@example.com", Status: "fail", Error: "备份库里已经有同名目录", Folders: []CollectFolder{}}},
+		cancel:   make(chan struct{}), done: make(chan struct{}),
+	}
+	partialJob := &CollectJob{
+		ID: "partial-1", Status: "partial", Started: "2026-12-23 12:03:00", Host: "imap.exmail.qq.com", Port: 993,
+		Accounts: []*CollectAccount{
+			{Email: "done2@example.com", Status: "success", Folders: []CollectFolder{}},
+			{Email: "bad@example.com", Status: "fail", Error: "备份库里已经有同名目录", Folders: []CollectFolder{}},
+		},
+		cancel: make(chan struct{}), done: make(chan struct{}),
+	}
 	svc1.jobMu.Lock()
-	svc1.recentJobs = []*CollectJob{successJob, stoppedJob}
+	svc1.recentJobs = []*CollectJob{successJob, stoppedJob, failedJob, partialJob}
 	svc1.job = stoppedJob
 	svc1.saveCollectJobsLocked(true)
 	svc1.jobMu.Unlock()

@@ -66,8 +66,8 @@ func (s *Service) saveCollectJobsLocked(force bool) {
 	}
 	file := collectJobsFile{Jobs: make([]CollectJobView, 0, len(s.recentJobs))}
 	for _, j := range s.recentJobs {
-		// Completed jobs are intentionally not persisted: after restart only unfinished/interrupted work remains.
-		if j.Status == "success" {
+		// After restart only unfinished/interrupted work remains; completed and failed jobs are dropped.
+		if !collectJobPersistable(j) {
 			continue
 		}
 		file.Jobs = append(file.Jobs, s.viewOfLocked(j))
@@ -96,6 +96,26 @@ func (s *Service) saveCollectJobsLocked(force bool) {
 		return
 	}
 	s.collectSavedAt = time.Now()
+}
+
+// collectJobPersistable reports whether a job should survive a service restart.
+// Terminal success/failed jobs are dropped; stopped/interrupted jobs and partial jobs
+// with resumable/cancelled accounts are kept for Continue in the original task.
+func collectJobPersistable(j *CollectJob) bool {
+	switch j.Status {
+	case "running", "cancelled":
+		return true
+	case "partial":
+		if j.Deletable {
+			return true
+		}
+		for _, a := range j.Accounts {
+			if a.Status == "cancelled" || a.Resumable {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func collectJobFromView(v CollectJobView) *CollectJob {
@@ -148,6 +168,9 @@ func (s *Service) restoreCollectJobs() {
 			continue
 		}
 		j := collectJobFromView(v)
+		if !collectJobPersistable(j) {
+			continue
+		}
 		interrupted := false
 		for _, a := range j.Accounts {
 			if a.Status == "running" || a.Status == "waiting" {
