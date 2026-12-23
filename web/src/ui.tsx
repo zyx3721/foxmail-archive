@@ -803,7 +803,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               >
                 <Icon name={meta.icon} className="h-4 w-4" />
               </span>
-              <span className="min-w-0 break-words pt-0.5 leading-5">{t.msg}</span>
+              <span className="min-w-0 break-all pt-0.5 leading-5">{t.msg}</span>
               <button
                 type="button"
                 onClick={() => dismiss(t.id)}
