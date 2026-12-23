@@ -1187,6 +1187,27 @@ func (s *Server) handleVault(w http.ResponseWriter, r *http.Request, segs []stri
 				return
 			}
 			s.ok(w, map[string]any{})
+		case "resume":
+			if r.Method != http.MethodPost {
+				s.fail(w, 405, "method_not_allowed", "方法不允许")
+				return
+			}
+			var body struct {
+				ID       string   `json:"id"`
+				Emails   []string `json:"emails"`
+				Password string   `json:"password"`
+			}
+			if err := decodeBody(r, &body); err != nil {
+				s.failErr(w, 400, err)
+				return
+			}
+			view, err := s.d.Vault.ResumeCollect(body.ID, body.Emails, body.Password)
+			body.Password = ""
+			if err != nil {
+				s.failErr(w, 400, err)
+				return
+			}
+			s.ok(w, view)
 		default:
 			s.fail(w, 404, "not_found", "接口不存在")
 		}

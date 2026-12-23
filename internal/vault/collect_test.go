@@ -216,13 +216,130 @@ func TestCollectCancelThenResume(t *testing.T) {
 		t.Fatalf("cancelled job: %+v", cancelled)
 	}
 
-	resumed, err := svc.StartCollect([]string{"zhangsan@example.com"}, "pw", "127.0.0.1", stub.Port(), false)
+	resumed, err := svc.ResumeCollect(started.ID, []string{"zhangsan@example.com"}, "pw")
 	if err != nil {
 		t.Fatalf("resume start: %v", err)
 	}
-	done := waitCollectJob(t, svc, resumed.ID)
-	if done.Status != "success" || len(done.Accounts) != 1 || done.Accounts[0].Status != "success" || done.Accounts[0].Mails != 5 {
+	if resumed.ID != started.ID || resumed.Status != "running" {
+		t.Fatalf("resume should reuse original job: %+v", resumed)
+	}
+	done := waitCollectJob(t, svc, started.ID)
+	if done.ID != started.ID || done.Status != "success" || len(done.Accounts) != 1 ||
+		done.Accounts[0].Status != "success" || done.Accounts[0].Mails != 5 {
 		t.Fatalf("resumed job: %+v", done)
+	}
+	status := svc.CollectStatus()
+	recent, _ := status["recent"].([]CollectJobView)
+	if len(recent) != 1 || recent[0].ID != started.ID {
+		t.Fatalf("resume must not create a new job: %+v", recent)
+	}
+	if running, _ := status["running"].(bool); running {
+		t.Fatal("running should be false after resumed job finished")
+	}
+}
+
+func TestResumeCollectInPlaceAfterLoginFailure(t *testing.T) {
+	var mails []imapstub.Mail
+	for i := 1; i <= 2; i++ {
+		raw := []byte(fmt.Sprintf("From: A <a@b.com>\r\nTo: c@d.com\r\nSubject: mail %d\r\nDate: Mon, 21 Dec 2026 10:30:00 +0800\r\nMessage-ID: <m%d@x>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nbody %d\r\n", i, i, i))
+		mails = append(mails, imapstub.Mail{
+			UID: uint32(i), Raw: raw,
+			Date: time.Date(2026, 12, 21, 10, 30, 0, 0, time.FixedZone("CST", 8*3600)),
+		})
+	}
+	stub, err := imapstub.Start("zhangsan@example.com", "pw", []imapstub.Folder{{Name: "INBOX", Mails: mails}})
+	if err != nil {
+		t.Fatalf("stub: %v", err)
+	}
+	defer stub.Close()
+	imapclient.TLSConfigHook = func() *tls.Config { return &tls.Config{InsecureSkipVerify: true} }
+	defer func() { imapclient.TLSConfigHook = nil }()
+
+	svc, backup := newCollectTestService(t)
+	started, err := svc.StartCollect([]string{"zhangsan@example.com"}, "wrong", "127.0.0.1", stub.Port(), false)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	failed := waitCollectJob(t, svc, started.ID)
+	if failed.Status != "fail" || len(failed.Accounts) != 1 || !failed.Accounts[0].Resumable {
+		t.Fatalf("initial login failure: %+v", failed)
+	}
+
+	// Continuing with another wrong password must update the same job, not create a new card.
+	wrongResume, err := svc.ResumeCollect(started.ID, []string{"zhangsan@example.com"}, "still-wrong")
+	if err != nil {
+		t.Fatalf("resume with wrong password: %v", err)
+	}
+	if wrongResume.ID != started.ID {
+		t.Fatalf("wrong-password resume created another job: %+v", wrongResume)
+	}
+	wrongDone := waitCollectJob(t, svc, started.ID)
+	if wrongDone.Status != "fail" || !wrongDone.Accounts[0].Resumable {
+		t.Fatalf("resume login failure should stay resumable: %+v", wrongDone)
+	}
+	if recent, _ := svc.CollectStatus()["recent"].([]CollectJobView); len(recent) != 1 {
+		t.Fatalf("wrong-password resume must not add a job: %d", len(recent))
+	}
+
+	resumed, err := svc.ResumeCollect(started.ID, []string{"zhangsan@example.com"}, "pw")
+	if err != nil {
+		t.Fatalf("resume with correct password: %v", err)
+	}
+	if resumed.ID != started.ID {
+		t.Fatalf("resume created another job: %+v", resumed)
+	}
+	done := waitCollectJob(t, svc, started.ID)
+	if done.Status != "success" || done.Accounts[0].Status != "success" || done.Accounts[0].Mails != 2 || done.Accounts[0].Resumable {
+		t.Fatalf("resumed job should succeed in place: %+v", done)
+	}
+	if recent, _ := svc.CollectStatus()["recent"].([]CollectJobView); len(recent) != 1 || recent[0].ID != started.ID {
+		t.Fatalf("recent jobs after in-place resume: %+v", recent)
+	}
+	if _, err := os.Stat(filepath.Join(backup, "zhangsan@example.com")); err != nil {
+		t.Fatalf("missing resumed account dir: %v", err)
+	}
+}
+
+func TestResumeCollectValidation(t *testing.T) {
+	svc := &Service{}
+	job := &CollectJob{
+		ID: "job-1", Status: "fail",
+		Accounts: []*CollectAccount{
+			{Email: "ok@example.com", Status: "success"},
+			{Email: "retry@example.com", Status: "fail", Error: "x", Resumable: true},
+		},
+		cancel: make(chan struct{}), done: make(chan struct{}),
+	}
+	svc.recentJobs = []*CollectJob{job}
+
+	if _, err := svc.ResumeCollect("job-1", []string{"retry@example.com"}, ""); err == nil || !strings.Contains(err.Error(), "密码") {
+		t.Fatalf("empty password err=%v", err)
+	}
+	if _, err := svc.ResumeCollect("", []string{"retry@example.com"}, "pw"); err == nil || !strings.Contains(err.Error(), "ID") {
+		t.Fatalf("missing job id err=%v", err)
+	}
+	if _, err := svc.ResumeCollect("missing", []string{"retry@example.com"}, "pw"); err == nil || !strings.Contains(err.Error(), "不存在") {
+		t.Fatalf("missing job err=%v", err)
+	}
+	if _, err := svc.ResumeCollect("job-1", []string{"nobody@example.com"}, "pw"); err == nil || !strings.Contains(err.Error(), "不在该采集任务") {
+		t.Fatalf("unknown account err=%v", err)
+	}
+	if _, err := svc.ResumeCollect("job-1", []string{"ok@example.com"}, "pw"); err == nil || !strings.Contains(err.Error(), "不可继续") {
+		t.Fatalf("non-resumable account err=%v", err)
+	}
+	job.Status = "running"
+	if _, err := svc.ResumeCollect("job-1", []string{"retry@example.com"}, "pw"); err == nil || !strings.Contains(err.Error(), "正在运行") {
+		t.Fatalf("running job err=%v", err)
+	}
+	job.Status = "fail"
+	other := &CollectJob{
+		ID: "busy-job", Status: "running",
+		Accounts: []*CollectAccount{{Email: "retry@example.com", Status: "waiting"}},
+	}
+	svc.recentJobs = append([]*CollectJob{other}, job)
+	if _, err := svc.ResumeCollect("job-1", []string{"retry@example.com"}, "pw"); err == nil ||
+		!strings.Contains(err.Error(), "正在其他采集任务中执行") {
+		t.Fatalf("busy account resume err=%v", err)
 	}
 }
 

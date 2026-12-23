@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"foxmail-archive/internal/foxmailenv"
@@ -69,9 +68,10 @@ type CollectJob struct {
 	Restart  bool
 
 	outsideMu bool
-	cancel    chan struct{}
-	cancelOne sync.Once
-	done      chan struct{}
+	// targets limits runCollect to selected emails; nil means all accounts.
+	targets map[string]bool
+	cancel  chan struct{}
+	done    chan struct{}
 }
 
 type CollectJobView struct {
@@ -102,7 +102,18 @@ func (j *CollectJob) isCancelled() bool {
 }
 
 func (j *CollectJob) cancelReq() {
-	j.cancelOne.Do(func() { close(j.cancel) })
+	select {
+	case <-j.cancel:
+	default:
+		close(j.cancel)
+	}
+}
+
+func (j *CollectJob) isTarget(email string) bool {
+	if len(j.targets) == 0 {
+		return true
+	}
+	return j.targets[strings.ToLower(email)]
 }
 
 func (s *Service) viewOfLocked(j *CollectJob) CollectJobView {
@@ -164,9 +175,12 @@ func (s *Service) StartCollect(emails []string, password, host string, port int,
 		Host: host, Port: port, Password: password, Restart: restart,
 		cancel: make(chan struct{}), done: make(chan struct{}),
 	}
+	targets := make(map[string]bool, len(list))
 	for _, e := range list {
+		targets[e] = true
 		job.Accounts = append(job.Accounts, &CollectAccount{Email: e, Status: "waiting", Folders: []CollectFolder{}})
 	}
+	job.targets = targets
 	s.job = job
 	s.recentJobs = append([]*CollectJob{job}, s.recentJobs...)
 	s.trimRecentJobsLocked()
@@ -254,6 +268,87 @@ func (s *Service) CancelCollect(id string) error {
 	return nil
 }
 
+// ResumeCollect continues selected resumable accounts inside the original job.
+func (s *Service) ResumeCollect(jobID string, emails []string, password string) (CollectJobView, error) {
+	if strings.TrimSpace(password) == "" {
+		return CollectJobView{}, errors.New("请填写统一密码（或客户端授权码）")
+	}
+	jobID = strings.TrimSpace(jobID)
+	if jobID == "" {
+		return CollectJobView{}, errors.New("缺少采集任务 ID")
+	}
+	seen := map[string]bool{}
+	var list []string
+	for _, e := range emails {
+		e = strings.ToLower(strings.TrimSpace(e))
+		if e == "" || seen[e] {
+			continue
+		}
+		seen[e] = true
+		list = append(list, e)
+	}
+	if len(list) == 0 {
+		return CollectJobView{}, errors.New("没有选择要继续采集的邮箱")
+	}
+	s.jobMu.Lock()
+	var job *CollectJob
+	for _, j := range s.recentJobs {
+		if j.ID == jobID {
+			job = j
+			break
+		}
+	}
+	if job == nil {
+		s.jobMu.Unlock()
+		return CollectJobView{}, errors.New("采集任务不存在或已结束")
+	}
+	if job.Status == "running" {
+		s.jobMu.Unlock()
+		return CollectJobView{}, errors.New("该采集任务正在运行，无需继续")
+	}
+	accounts := map[string]*CollectAccount{}
+	for _, a := range job.Accounts {
+		accounts[strings.ToLower(a.Email)] = a
+	}
+	for _, e := range list {
+		a := accounts[e]
+		if a == nil {
+			s.jobMu.Unlock()
+			return CollectJobView{}, fmt.Errorf("邮箱 %s 不在该采集任务中", e)
+		}
+		if !a.Resumable {
+			s.jobMu.Unlock()
+			return CollectJobView{}, fmt.Errorf("邮箱 %s 当前状态不可继续采集", a.Email)
+		}
+	}
+	if busy := s.busyCollectEmailsLocked(list); len(busy) > 0 {
+		s.jobMu.Unlock()
+		return CollectJobView{}, fmt.Errorf("以下邮箱正在其他采集任务中执行：%s；请等待对应任务结束或先停止", strings.Join(busy, "、"))
+	}
+	targets := make(map[string]bool, len(list))
+	for _, e := range list {
+		a := accounts[e]
+		targets[e] = true
+		a.Status = "waiting"
+		a.Error = ""
+		a.Resumable = false
+	}
+	job.targets = targets
+	job.Status = "running"
+	job.Finished = ""
+	job.Error = ""
+	job.Current = ""
+	job.Password = password
+	job.Restart = false
+	job.cancel = make(chan struct{})
+	job.done = make(chan struct{})
+	view := s.viewOfLocked(job)
+	s.jobMu.Unlock()
+	s.notify("collect-updated")
+	go s.runCollect(job)
+	return view, nil
+}
+
 // CollectStatus returns whether any job is running, the latest job and recent jobs.
 func (s *Service) CollectStatus() map[string]any {
 	s.jobMu.Lock()
@@ -309,10 +404,22 @@ func (s *Service) mutate(job *CollectJob, fn func(j *CollectJob)) {
 	s.notify("collect-updated")
 }
 
+// mutateAndFinish updates the job and closes done while holding jobMu, so a follow-up
+// ResumeCollect cannot start a new run before the old run has fully released done.
+func (s *Service) mutateAndFinish(job *CollectJob, fn func(j *CollectJob)) {
+	s.jobMu.Lock()
+	if job != nil {
+		fn(job)
+		s.finishJob(job)
+	}
+	s.jobMu.Unlock()
+	s.notify("collect-updated")
+}
+
 func (s *Service) runCollect(job *CollectJob) {
 	backupDir := strings.TrimSpace(s.BackupDir())
 	if backupDir == "" {
-		s.mutate(job, func(j *CollectJob) {
+		s.mutateAndFinish(job, func(j *CollectJob) {
 			j.Error = "还没有设置备份库目录，先在设置里填写"
 			j.Status = "fail"
 			j.Finished = time.Now().Format("2006-01-02 15:04:05")
@@ -322,11 +429,10 @@ func (s *Service) runCollect(job *CollectJob) {
 				a.Resumable = false
 			}
 		})
-		s.finishJob(job)
 		return
 	}
 	if err := os.MkdirAll(backupDir, 0o755); err != nil {
-		s.mutate(job, func(j *CollectJob) {
+		s.mutateAndFinish(job, func(j *CollectJob) {
 			j.Error = "建不了备份库目录：" + err.Error()
 			j.Status = "fail"
 			j.Finished = time.Now().Format("2006-01-02 15:04:05")
@@ -336,10 +442,12 @@ func (s *Service) runCollect(job *CollectJob) {
 				a.Resumable = false
 			}
 		})
-		s.finishJob(job)
 		return
 	}
 	for i, acc := range job.Accounts {
+		if !job.isTarget(acc.Email) {
+			continue
+		}
 		if job.isCancelled() {
 			s.mutate(job, func(j *CollectJob) {
 				for _, a := range j.Accounts[i:] {
@@ -363,7 +471,7 @@ func (s *Service) runCollect(job *CollectJob) {
 }
 
 func (s *Service) finalize(job *CollectJob) {
-	s.mutate(job, func(j *CollectJob) {
+	s.mutateAndFinish(job, func(j *CollectJob) {
 		success, fail, cancelled := 0, 0, 0
 		for _, a := range j.Accounts {
 			switch a.Status {
@@ -376,14 +484,12 @@ func (s *Service) finalize(job *CollectJob) {
 			}
 		}
 		switch {
-		case cancelled > 0 && success == 0:
-			j.Status = "cancelled"
-		case fail > 0 && success > 0:
+		case success == len(j.Accounts) && len(j.Accounts) > 0:
+			j.Status = "success"
+		case success > 0 && (fail > 0 || cancelled > 0):
 			j.Status = "partial"
 		case fail > 0:
 			j.Status = "fail"
-		case success == len(j.Accounts) && len(j.Accounts) > 0:
-			j.Status = "success"
 		default:
 			j.Status = "cancelled"
 		}
@@ -402,7 +508,6 @@ func (s *Service) finalize(job *CollectJob) {
 		j.Current = ""
 		j.Password = ""
 	})
-	s.finishJob(job)
 }
 
 func (s *Service) finishJob(job *CollectJob) {
@@ -522,7 +627,11 @@ func (s *Service) processAccount(job *CollectJob, idx int, acc *CollectAccount, 
 	}
 	s.mutate(job, func(j *CollectJob) {
 		a := j.Accounts[idx]
+		a.Mails = 0
+		a.Bytes = 0
+		a.Failed = 0
 		a.FoldersTotal = len(folders)
+		a.FoldersDone = 0
 		a.Folders = make([]CollectFolder, len(folders))
 		for i, f := range folders {
 			a.Folders[i] = CollectFolder{Name: f.Display}

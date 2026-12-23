@@ -171,7 +171,7 @@ flowchart TB
 5. Vault collection mechanics:
    - Each job runs its accounts one at a time while multiple jobs may run concurrently, and the same mailbox is never executed by two running jobs at once.
    - Writes into `.collect-<mailbox>.partial`, then renames on success; interruption keeps the temporary directory and later runs resume from the maximum `mail_uid` in `mail_box_info`.
-   - After stopping, click Resume on an account card or Resume All on the job to continue after re-entering the password.
+   - After stopping, click Resume on an account card or Resume All on the job to continue in the original job after re-entering the password; no new job is created.
 6. Foxmail for Mac account directories are produced by `foxmailprofile`: schema comes from a local template profile when available, otherwise the built-in schema; messages are stored at `Mail/(mailid>>5 &31)/(mailid &31)/<mailid>.mail`.
 7. Ingest into Foxmail supports selecting/selecting all accounts for automatic batch ingest:
    - macOS: copy backup directories directly into Foxmail `Profiles/` and restart Foxmail.
@@ -310,7 +310,7 @@ All endpoints live under `/api`. Success responses are `{ "ok": true, "data": ..
 | Browse | `GET /api/browse/tasks`, `GET /api/browse/tasks/{id}/{folders\|mails\|mail\|raw}`, `GET /api/browse/tasks/{id}/attachment?folder=...&name=...&index=N` |
 | Search | `GET /api/search` (`q`, `subject`, `body`, `sender`, `recipient`, `attachment`, repeatable `mailbox`, `sent_from/to`, `received_from/to`, `page`, `size`) |
 | Vault | `GET /api/vault/state`, `POST /api/vault/reveal`, `POST /api/vault/events/clear`, `POST /api/vault/accounts/{archive\|restore\|delete\|rename}`, `POST /api/vault/foxmail/{quit\|open}` |
-| Collect | `POST /api/vault/collect` (`emails`/`text`, `password`, `host`, `port`, `restart`; multiple batches may run concurrently), `GET /api/vault/collect/status` (`running`, `job`, `recent`), `POST /api/vault/collect/cancel` (`id` stops a specific job; omitting `id` stops the latest running job) |
+| Collect | `POST /api/vault/collect` (`emails`/`text`, `password`, `host`, `port`, `restart`; multiple batches may run concurrently), `POST /api/vault/collect/resume` (`id`, `emails`, `password`; continue selected mailboxes in the original job), `GET /api/vault/collect/status` (`running`, `job`, `recent`), `POST /api/vault/collect/cancel` (`id` stops a specific job; omitting `id` stops the latest running job) |
 | Ingest | `GET /api/push/state`, `POST /api/push/start`, `POST /api/push/stop`, `POST /api/push/ingest` (`accounts`, `port`, `password`; automatic batch ingest by platform) |
 
 See [docs/使用指南.md](docs/使用指南.md) for parameters and workflows.

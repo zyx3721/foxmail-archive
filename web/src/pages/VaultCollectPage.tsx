@@ -20,6 +20,7 @@ const ACCOUNT_STATUS: Record<string, string> = {
   waiting: '排队中',
   running: '采集中',
   success: '已完成',
+  partial: '部分完成',
   fail: '失败',
   cancelled: '已停止',
 };
@@ -108,18 +109,16 @@ export default function VaultCollectPage() {
   const resumeMut = useMutation({
     mutationFn: () => {
       if (!resumeTarget) throw new Error('没有可继续采集的邮箱');
-      return api('/vault/collect', {
+      return api('/vault/collect/resume', {
         body: {
+          id: resumeTarget.job.id,
           emails: resumeTarget.emails,
           password: resumePassword,
-          host: resumeTarget.job.host,
-          port: resumeTarget.job.port,
-          restart: false,
         },
       });
     },
     onSuccess: () => {
-      toast(`已提交继续采集任务（${resumeTarget?.emails.length || 0} 个邮箱）`, 'ok');
+      toast('已提交继续采集，将在原任务中继续', 'ok');
       closeResume();
       qc.invalidateQueries({ queryKey: ['collectStatus'] });
     },
@@ -207,9 +206,12 @@ export default function VaultCollectPage() {
           <div className="space-y-4">
             {jobs.map(job => {
               const elapsed = collectElapsedSeconds(job);
-              const resumableEmails = (job.accounts || [])
-                .filter(a => a.resumable && !busyEmails.has(a.email.toLowerCase()))
-                .map(a => a.email);
+              const canResumeJob = job.status !== 'running';
+              const resumableEmails = canResumeJob
+                ? (job.accounts || [])
+                    .filter(a => a.resumable && !busyEmails.has(a.email.toLowerCase()))
+                    .map(a => a.email)
+                : [];
               return (
                 <div
                   key={job.id}
@@ -288,7 +290,8 @@ export default function VaultCollectPage() {
                               <span className="text-xs font-medium text-fg-muted">
                                 {pct.toFixed(0)}%
                               </span>
-                              {a.resumable &&
+                              {canResumeJob &&
+                                a.resumable &&
                                 (isBusy ? (
                                   <Tooltip content="该邮箱正在其他任务中采集">
                                     <span>
@@ -391,7 +394,7 @@ export default function VaultCollectPage() {
         }
       >
         <p className="mb-3 text-sm leading-relaxed text-fg-secondary">
-          出于安全考虑，邮箱密码不会保存。继续采集需要重新输入密码；已采部分会自动跳过，从断点继续抓取。
+          出于安全考虑，邮箱密码不会保存。继续采集需要重新输入密码，将在原任务中继续；已采部分会自动跳过，从断点继续抓取。
         </p>
         {resumeTarget && resumeTarget.emails.length > 1 && (
           <div className="mb-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 p-2.5 text-xs leading-relaxed text-fg-secondary">
