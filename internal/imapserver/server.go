@@ -213,6 +213,29 @@ func (p *Profile) Folders() []Folder {
 	return out
 }
 
+// FolderCounts returns message counts per box without listing/statting every mail file.
+func (p *Profile) FolderCounts() map[int64]int {
+	out := map[int64]int{}
+	db, err := p.openDB()
+	if err != nil {
+		return out
+	}
+	defer db.Close()
+	rows, err := db.Query(`SELECT mail_folderid, COUNT(*) FROM mail_box_info WHERE mail_folderid IS NOT NULL GROUP BY mail_folderid`)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id sql.NullInt64
+		var n int
+		if rows.Scan(&id, &n) == nil && id.Valid {
+			out[id.Int64] = n
+		}
+	}
+	return out
+}
+
 func (p *Profile) FindFolder(name string) *Folder {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -372,9 +395,11 @@ type Service struct {
 	cacheAt   time.Time
 	conns     map[net.Conn]bool
 
-	lastSelectLog map[string]time.Time
-	accountExists func(string) bool
-	lastIngest    any
+	lastSelectLog     map[string]time.Time
+	accountExists     func(string) bool
+	lastIngest        any
+	accountViewsCache []accountView
+	accountViewsAt    time.Time
 
 	// Emit notifies the HTTP/SSE layer about new log lines.
 	Emit func(event string)
@@ -545,6 +570,8 @@ func (s *Service) Start(port int, password string) (int, error) {
 	s.stats = Stats{}
 	s.clients = 0
 	s.logs = nil
+	s.accountViewsCache = nil
+	s.accountViewsAt = time.Time{}
 	s.lastSelectLog = map[string]time.Time{}
 	s.mu.Unlock()
 	s.log(fmt.Sprintf("服务已启动，监听 127.0.0.1:%d，可用账号 %d 个", s.port, len(s.refresh(true))), "")
@@ -566,6 +593,8 @@ func (s *Service) Stop() error {
 	s.cacheAt = time.Time{}
 	s.clients = 0
 	s.port = 0
+	s.accountViewsCache = nil
+	s.accountViewsAt = time.Time{}
 	s.lastSelectLog = map[string]time.Time{}
 	s.mu.Unlock()
 	for _, p := range profiles {
@@ -597,6 +626,51 @@ func (s *Service) acceptLoop(ln net.Listener) {
 	}
 }
 
+func (s *Service) accountViews() []accountView {
+	s.mu.Lock()
+	if s.accountViewsCache != nil && time.Since(s.accountViewsAt) < 5*time.Second {
+		views := append([]accountView(nil), s.accountViewsCache...)
+		s.mu.Unlock()
+		return views
+	}
+	s.mu.Unlock()
+	profiles := s.refresh(false)
+	names := make([]string, 0, len(profiles))
+	for _, p := range profiles {
+		names = append(names, p.Name)
+	}
+	sort.SliceStable(names, func(i, j int) bool { return strings.ToLower(names[i]) < strings.ToLower(names[j]) })
+	views := make([]accountView, 0, len(names))
+	for _, n := range names {
+		p := profiles[strings.ToLower(n)]
+		folders := p.Folders()
+		counts := p.FolderCounts()
+		total := 0
+		av := accountView{Name: p.Name, Path: p.Path, Folders: len(folders)}
+		for _, f := range folders {
+			cnt := counts[f.BoxID]
+			total += cnt
+			if len(av.FolderList) < 40 {
+				label := f.Label
+				if label == "" {
+					label = f.Name
+				}
+				av.FolderList = append(av.FolderList, struct {
+					Name  string `json:"name"`
+					Mails int    `json:"mails"`
+				}{Name: label, Mails: cnt})
+			}
+		}
+		av.Mails = total
+		views = append(views, av)
+	}
+	s.mu.Lock()
+	s.accountViewsCache = views
+	s.accountViewsAt = time.Now()
+	s.mu.Unlock()
+	return views
+}
+
 func (s *Service) State() map[string]any {
 	s.mu.Lock()
 	running := s.running
@@ -612,36 +686,11 @@ func (s *Service) State() map[string]any {
 	accountExists := s.accountExists
 	lastIngest := s.lastIngest
 	s.mu.Unlock()
-	profiles := s.refresh(false)
-	names := make([]string, 0, len(profiles))
-	for _, p := range profiles {
-		names = append(names, p.Name)
-	}
-	sort.SliceStable(names, func(i, j int) bool { return strings.ToLower(names[i]) < strings.ToLower(names[j]) })
-	accounts := make([]accountView, 0, len(names))
-	for _, n := range names {
-		p := profiles[strings.ToLower(n)]
-		folders := p.Folders()
-		total := 0
-		av := accountView{
-			Name: p.Name, Path: p.Path, Folders: len(folders),
-			Exists: accountExists != nil && accountExists(p.Name),
-		}
-		for _, f := range folders {
-			cnt := len(p.Mails(f.BoxID))
-			total += cnt
-			if len(av.FolderList) < 40 {
-				label := f.Label
-				if label == "" {
-					label = f.Name
-				}
-				av.FolderList = append(av.FolderList, struct {
-					Name  string `json:"name"`
-					Mails int    `json:"mails"`
-				}{Name: label, Mails: cnt})
-			}
-		}
-		av.Mails = total
+	baseViews := s.accountViews()
+	accounts := make([]accountView, 0, len(baseViews))
+	for _, base := range baseViews {
+		av := base
+		av.Exists = accountExists != nil && accountExists(base.Name)
 		accounts = append(accounts, av)
 	}
 	return map[string]any{
@@ -658,6 +707,13 @@ func (s *Service) LogLines(limit int) []string {
 		limit = len(s.logs)
 	}
 	return append([]string{}, s.logs[len(s.logs)-limit:]...)
+}
+
+// IsRunning reports whether the read-only IMAP listener is active without scanning profiles.
+func (s *Service) IsRunning() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.running
 }
 
 // Status returns the current listener state for handlers that need to reuse or start the service.

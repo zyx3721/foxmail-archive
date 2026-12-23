@@ -48,7 +48,7 @@ Turn "log into Foxmail one mailbox at a time and export" into **one local browse
 
 The left-side navigation groups pages into Overview / Archive / Vault / System. Progress is streamed over SSE with automatic reconnect and polling fallback. The top bar provides Foxmail process controls, current-page refresh and a light / dark theme toggle.
 
-- **Overview**: archived-account ratio, archive size, vault and Foxmail account stats, directory paths (including the account registry), a four-column recent-operations table and a platform-aware how-to guide.
+- **Overview**: archived-account ratio, archive size, vault and Foxmail account stats, directory paths (including the account registry), a four-column recent-operations table and a platform-aware how-to guide; snapshot caching and asynchronous size calculation keep the first paint from blocking on directory walks.
 - **Archive**: mailbox preflight, archive tasks, batch archive, mail browsing and unified search.
 - **Vault**: vault collection, Foxmail accounts, vault backups, ingest into Foxmail.
 - **System**: operation log and settings.

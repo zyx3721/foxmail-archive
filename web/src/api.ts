@@ -143,6 +143,7 @@ export interface GroupStat {
   size: number;
   size_text: string;
   unknown: number;
+  size_pending?: boolean;
 }
 
 export interface FolderStat {
@@ -161,6 +162,7 @@ export interface AccountInfo {
   folder_stats?: FolderStat[];
   size: number;
   size_text: string;
+  size_pending?: boolean;
   mtime: string;
   from_tool: boolean;
   registered?: boolean;

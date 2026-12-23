@@ -98,6 +98,7 @@ func New(cfg *config.Config) (*App, error) {
 
 // StartBackground launches non-blocking startup tasks after the startup summary is printed.
 func (a *App) StartBackground() {
+	a.Vault.Prewarm()
 	go a.backfillSearchIndex()
 }
 

@@ -189,7 +189,9 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
             <span>
               共 <b className="text-fg">{state.stats?.backup?.count ?? backups.length}</b> 个账号 ·{' '}
               <b className="text-fg">{state.stats?.backup?.mails ?? 0}</b> 封 ·{' '}
-              {state.stats?.backup?.size_text || '0 B'}
+              {state.stats?.backup?.size_pending
+                ? '体积计算中…'
+                : state.stats?.backup?.size_text || '0 B'}
             </span>
           </div>
         </div>
@@ -355,7 +357,7 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
                           {a.boxes === null || a.boxes === undefined ? '-' : a.boxes}
                         </td>
                         <td className="whitespace-nowrap px-3 py-3 text-center align-middle text-xs tabular-nums text-fg-secondary">
-                          {a.size_text}
+                          {a.size_pending ? '计算中…' : a.size_text}
                         </td>
                         <td className="whitespace-nowrap px-3 py-3 text-center align-middle font-mono text-xs text-fg-muted">
                           {a.mtime}

@@ -171,7 +171,8 @@ function AppInner() {
   const { data: vault } = useQuery({
     queryKey: ['vaultState'],
     queryFn: () => api<VaultState>('/vault/state'),
-    refetchInterval: 15000,
+    refetchInterval: 30000,
+    staleTime: 5000,
   });
   const { data: archiveStats } = useQuery({
     queryKey: ['stats'],
@@ -253,7 +254,22 @@ function AppInner() {
   }, []);
 
   const connected = useEvents(type => {
-    if (type === 'vault-changed') qc.invalidateQueries({ queryKey: ['vaultState'] });
+    if (type === 'push-log') {
+      qc.invalidateQueries({ queryKey: ['pushState'] });
+      return;
+    }
+    if (type === 'collect-updated') {
+      qc.invalidateQueries({ queryKey: ['collectStatus'] });
+      return;
+    }
+    if (type === 'vault-changed') {
+      qc.invalidateQueries({ queryKey: ['vaultState'] });
+      qc.invalidateQueries({ queryKey: ['overview'] });
+    }
+    if (type === 'index-updated') {
+      qc.invalidateQueries({ queryKey: ['stats'] });
+      qc.invalidateQueries({ queryKey: ['overview'] });
+    }
     if (timer.current) return;
     timer.current = window.setTimeout(() => {
       timer.current = undefined;

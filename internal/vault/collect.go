@@ -845,6 +845,7 @@ func (s *Service) processAccount(job *CollectJob, idx int, acc *CollectAccount, 
 		a.FoldersDone = boxCount
 	})
 	s.accountEvent(acc, map[string]any{"folders": boxCount, "dir": safe})
+	s.notify("vault-changed")
 }
 
 // AccountInfoOfCopy returns a shallow copy safe for event logging after mutation.

@@ -36,6 +36,17 @@ type Service struct {
 	// recentJobs holds jobs newest first; running jobs are never trimmed.
 	recentJobs     []*CollectJob
 	collectSavedAt time.Time
+
+	cacheMu      sync.Mutex
+	stateCache   *State
+	stateCacheAt time.Time
+	stateLoading chan struct{}
+	stateGen     uint64
+
+	metaMu     sync.Mutex
+	countCache map[string]countCacheEntry
+	sizeCache  map[string]sizeCacheEntry
+	sizeJobs   map[string]bool
 }
 
 func New(cfg *config.Config, logger *logx.Logger) *Service {
@@ -45,7 +56,11 @@ func New(cfg *config.Config, logger *logx.Logger) *Service {
 }
 
 func (s *Service) notify(event string) {
-	if s != nil && s.Emit != nil {
+	if s == nil {
+		return
+	}
+	s.invalidateStateCache()
+	if s.Emit != nil {
 		s.Emit(event)
 	}
 }
@@ -173,6 +188,7 @@ type AccountInfo struct {
 	FolderStats []FolderStat `json:"folder_stats,omitempty"`
 	Size        int64        `json:"size"`
 	SizeText    string       `json:"size_text"`
+	SizePending bool         `json:"size_pending,omitempty"`
 	Format      string       `json:"format,omitempty"`
 	Mtime       string       `json:"mtime"`
 	FromTool    bool         `json:"from_tool"`
@@ -181,11 +197,12 @@ type AccountInfo struct {
 }
 
 type GroupStats struct {
-	Count    int    `json:"count"`
-	Mails    int    `json:"mails"`
-	Size     int64  `json:"size"`
-	SizeText string `json:"size_text"`
-	Unknown  int    `json:"unknown"`
+	Count       int    `json:"count"`
+	Mails       int    `json:"mails"`
+	Size        int64  `json:"size"`
+	SizeText    string `json:"size_text"`
+	Unknown     int    `json:"unknown"`
+	SizePending bool   `json:"size_pending,omitempty"`
 }
 
 type State struct {
@@ -369,7 +386,7 @@ func (s *Service) scanAccounts(root, source string, accountsRoot string) []Accou
 		if source != "" && !isAccountsRoot {
 			src = source
 		}
-		info := AccountInfoOf(path, src)
+		info := s.fastAccountInfo(path, src)
 		if foxmailenv.IsWindows {
 			reg := registered[strings.ToLower(name)]
 			info.Registered = &reg
@@ -388,6 +405,9 @@ func groupStats(items []AccountInfo) GroupStats {
 			g.Mails += *a.Mails
 		}
 		g.Size += a.Size
+		if a.SizePending {
+			g.SizePending = true
+		}
 	}
 	g.SizeText = sizeText(g.Size)
 	return g
@@ -395,69 +415,7 @@ func groupStats(items []AccountInfo) GroupStats {
 
 // State returns the complete vault snapshot for the UI.
 func (s *Service) State() State {
-	vcfg := s.cfg.LoadVault()
-	res := foxmailenv.ResolveRoot(vcfg.FoxmailRoot)
-	root := res.Root
-	accountsDir := ""
-	if root != "" {
-		accountsDir = filepath.Join(root, foxmailenv.AccountsDirName())
-	}
-	bdir := vcfg.BackupDir
-	accounts := s.scanAccounts(accountsDir, "foxmail", accountsDir)
-	backups := s.scanAccounts(bdir, "backup", "")
-	inFox := map[string]bool{}
-	for _, a := range accounts {
-		inFox[a.Dir] = true
-	}
-	archiveTimes := map[string]string{}
-	for _, ev := range vcfg.Events { // newest first
-		action, _ := ev["action"].(string)
-		dir, _ := ev["dir"].(string)
-		if action != "archive" || dir == "" {
-			continue
-		}
-		if _, ok := archiveTimes[dir]; ok {
-			continue
-		}
-		if ts, ok := ev["time"].(string); ok && ts != "" {
-			archiveTimes[dir] = formatEventTime(ts)
-		}
-	}
-	for i := range backups {
-		backups[i].InFoxmail = inFox[backups[i].Dir]
-		if ts := archiveTimes[backups[i].Dir]; ts != "" {
-			backups[i].Mtime = ts
-		} else if st, err := os.Stat(backups[i].Path); err == nil {
-			backups[i].Mtime = st.ModTime().Format("2006-01-02 15:04")
-		}
-	}
-	tpl := false
-	if foxmailenv.IsMac {
-		tpl = s.hasTemplate(accountsDir)
-	}
-	return State{
-		OK:                true,
-		Platform:          foxmailenv.Platform(),
-		IsWin:             foxmailenv.IsWindows,
-		AccountsDirName:   foxmailenv.AccountsDirName(),
-		FoxmailRoot:       root,
-		FoxmailRootDetect: res.Source == "detected",
-		FoxmailExe:        foxmailenv.FoxmailExe(root),
-		StorageList:       foxmailenv.StorageListPath(root),
-		ProfilesDir:       accountsDir,
-		ProfilesExists:    accountsDir != "" && dirExists(accountsDir),
-		BackupDir:         bdir,
-		BackupOK:          bdir != "" && dirExists(bdir),
-		Running:           foxmailenv.FoxmailRunning(),
-		Accounts:          nonNilAccounts(accounts),
-		Backups:           nonNilAccounts(backups),
-		Events:            vcfg.Events,
-		Stats: map[string]GroupStats{
-			"foxmail": groupStats(accounts),
-			"backup":  groupStats(backups),
-		},
-		HasTemplate: tpl,
-	}
+	return s.loadState()
 }
 
 func formatEventTime(ts string) string {

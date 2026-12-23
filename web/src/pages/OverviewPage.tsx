@@ -94,6 +94,25 @@ function Stat({
   );
 }
 
+function OverviewSkeleton() {
+  return (
+    <div className="space-y-4 animate-pulse" aria-label="加载中">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+        {Array.from({ length: 5 }).map((_, i) => (
+          <div
+            key={i}
+            className="h-[92px] rounded-xl border border-slate-200 bg-slate-100/70 dark:border-slate-700 dark:bg-slate-800/50"
+          />
+        ))}
+      </div>
+      <div className="grid gap-4 lg:grid-cols-12">
+        <div className="h-64 rounded-xl border border-slate-200 bg-slate-100/70 dark:border-slate-700 dark:bg-slate-800/50 lg:col-span-4" />
+        <div className="h-64 rounded-xl border border-slate-200 bg-slate-100/70 dark:border-slate-700 dark:bg-slate-800/50 lg:col-span-8" />
+      </div>
+    </div>
+  );
+}
+
 function GuideLink({ onClick, children }: { onClick: () => void; children: ReactNode }) {
   return (
     <button
@@ -110,9 +129,10 @@ export default function OverviewPage({ onNavigate }: { onNavigate: (page: string
   const { data, isLoading } = useQuery({
     queryKey: ['overview'],
     queryFn: () => api<Overview>('/overview'),
-    refetchInterval: 5000,
+    refetchInterval: 30000,
+    staleTime: 5000,
   });
-  if (isLoading) return <Empty text="加载中…" />;
+  if (isLoading) return <OverviewSkeleton />;
   if (!data) return <Empty text="无法加载总览" />;
   const a = data.archive;
   const vb = data.vault_stats?.backup;
@@ -145,7 +165,7 @@ export default function OverviewPage({ onNavigate }: { onNavigate: (page: string
         <Stat
           label="备份库"
           value={`${vb?.count ?? 0} 个账号`}
-          sub={vb ? `${vb.mails} 封 · ${vb.size_text}` : ''}
+          sub={vb ? `${vb.mails} 封 · ${vb.size_pending ? '体积计算中…' : vb.size_text}` : ''}
           icon="vault"
           iconClass="border-purple-200 bg-purple-50 text-purple-600 dark:border-purple-800 dark:bg-purple-950/40 dark:text-purple-300"
           onClick={() => onNavigate('backups')}
@@ -153,7 +173,7 @@ export default function OverviewPage({ onNavigate }: { onNavigate: (page: string
         <Stat
           label="Foxmail 本机"
           value={`${vf?.count ?? 0} 个账号`}
-          sub={vf ? `${vf.mails} 封 · ${vf.size_text}` : ''}
+          sub={vf ? `${vf.mails} 封 · ${vf.size_pending ? '体积计算中…' : vf.size_text}` : ''}
           icon="foxmail"
           iconClass="border-sky-200 bg-sky-50 text-sky-600 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300"
           onClick={() => onNavigate('foxmail-accounts')}

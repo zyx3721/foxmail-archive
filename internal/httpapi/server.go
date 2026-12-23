@@ -262,14 +262,13 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, 405, "method_not_allowed", "方法不允许")
 		return
 	}
-	vs := s.d.Vault.State()
+	vs := s.d.Vault.Summary()
 	set := s.d.Cfg.LoadSettings()
 	events := vs.Events
 	if len(events) > 8 {
 		events = events[:8]
 	}
 	collect := s.d.Vault.CollectStatus()
-	push := s.d.Push.State()
 	s.ok(w, map[string]any{
 		"archive":           s.d.Store.Stats(),
 		"archive_dir":       set.ArchiveDir,
@@ -286,7 +285,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		"is_win":            vs.IsWin,
 		"events":            events,
 		"collect_running":   collect["running"],
-		"push_running":      push["running"],
+		"push_running":      s.d.Push.IsRunning(),
 		"version":           s.d.Cfg.Version,
 		"commit":            s.d.Cfg.Commit,
 		"build_date":        s.d.Cfg.BuildDate,
@@ -307,7 +306,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			"backup_dir": vs.BackupDir, "foxmail_root": vs.FoxmailRoot, "foxmail_root_auto": autoRoot,
 			"app_dir": s.d.Cfg.AppDir, "data_dir": s.d.Cfg.DataDir, "tmp_dir": s.d.Cfg.TmpDir,
 			"version": s.d.Cfg.Version, "commit": s.d.Cfg.Commit, "build_date": s.d.Cfg.BuildDate,
-			"platform": s.d.Vault.State().Platform,
+			"platform": foxmailenv.Platform(),
 		})
 	case http.MethodPut, http.MethodPost:
 		var body struct {
