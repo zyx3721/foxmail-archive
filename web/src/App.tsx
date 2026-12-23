@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, ArchiveStats, fmtSize, TaskPrefill, useEvents, VaultState } from './api';
+import {
+  api,
+  ArchiveStats,
+  CollectStatus,
+  fmtSize,
+  TaskPrefill,
+  useEvents,
+  VaultState,
+} from './api';
 import { Button, cn, Icon, IconName, ToastProvider, Tooltip, useToast } from './ui';
 import OverviewPage from './pages/OverviewPage';
 import ProbePage from './pages/ProbePage';
@@ -20,7 +28,7 @@ interface PageMeta {
   title: string;
   subtitle: string;
   icon: IconName;
-  count?: 'accounts' | 'backups' | 'tasks';
+  count?: 'accounts' | 'backups' | 'tasks' | 'collect';
 }
 
 const NAV: { group: string; items: PageMeta[] }[] = [
@@ -79,6 +87,7 @@ const NAV: { group: string; items: PageMeta[] }[] = [
         title: '备份库采集',
         subtitle: '直连 IMAP 把邮箱抓成 Foxmail 账号目录',
         icon: 'collect',
+        count: 'collect',
       },
       {
         id: 'foxmail-accounts',
@@ -169,6 +178,11 @@ function AppInner() {
     queryFn: () => api<ArchiveStats>('/stats'),
     refetchInterval: 10000,
   });
+  const { data: collectStatus } = useQuery({
+    queryKey: ['collectStatus'],
+    queryFn: () => api<CollectStatus>('/vault/collect/status'),
+    refetchInterval: 5000,
+  });
 
   const procMut = useMutation({
     mutationFn: (act: 'quit' | 'open') =>
@@ -205,6 +219,13 @@ function AppInner() {
   const accountCount = vault?.accounts?.length ?? 0;
   const backupCount = vault?.backups?.length ?? 0;
   const taskCount = archiveStats?.total_tasks ?? 0;
+  const collectCount = (collectStatus?.recent || []).reduce((sum, job) => {
+    let n = 0;
+    for (const a of job.accounts || []) {
+      if (a.status === 'waiting' || a.status === 'running' || a.resumable) n++;
+    }
+    return sum + n;
+  }, 0);
 
   useEffect(() => {
     const onHash = () => {
@@ -322,7 +343,9 @@ function AppInner() {
                         ? backupCount
                         : it.count === 'tasks'
                           ? taskCount
-                          : null;
+                          : it.count === 'collect'
+                            ? collectCount
+                            : null;
                   return (
                     <button
                       key={it.id}
