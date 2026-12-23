@@ -75,7 +75,7 @@ The folder tree of an archive appears on the left; paginated messages for the se
 
 ### Vault and Foxmail ingest
 
-Foxmail Accounts and Vault Backups list local and backed-up account directories, with archive, restore, rename, delete, reveal, copy command and folder statistics. Ingest into Foxmail starts a local read-only IMAP server so Foxmail can pull the backup into a fresh account.
+Foxmail Accounts and Vault Backups list local and backed-up account directories, with archive, restore, rename, delete, reveal, copy command and folder statistics. Ingest into Foxmail supports selecting/selecting all accounts for automatic batch ingest, or starting a local read-only IMAP server for manual account setup in Foxmail.
 
 | Foxmail accounts | Vault backups | Ingest into Foxmail |
 | :---: | :---: | :---: |
@@ -95,7 +95,7 @@ Foxmail Accounts and Vault Backups list local and backed-up account directories,
 | Mail browsing / search | Browse archived mail in an expandable original folder tree, preview bodies and attachments (images fit the pane width and can be clicked to zoom); real-time full-text search within the current mailbox plus conditional search across all archived mailboxes |
 | Vault collection | Pull a whole mailbox from IMAP into a Foxmail account directory; folder statistics first, then download; per-account and per-folder progress; resume after interruption |
 | Foxmail accounts / Vault | Scan Foxmail data directories and the vault; archive, restore, rename, delete, reveal and copy command; Windows maintains `FMStorage.list` byte-for-byte |
-| Ingest into Foxmail | Built-in read-only IMAP server (default `127.0.0.1:143`); Foxmail creates an IMAP account and receives the mail itself without touching its database |
+| Ingest into Foxmail | Built-in read-only IMAP server (default `127.0.0.1:143`) and automatic batch ingest: macOS copies accounts directly into `Profiles/`; Windows uses the built-in template to create non-SSL local accounts and lets Foxmail receive mail automatically; manual mode lets Foxmail create an IMAP account; the read-only service never modifies the vault |
 | Operation log / Settings | History of collect, archive, restore, delete and rename, with search, time/action filters, detail JSON, XLSX / XLS / CSV / TXT export and clear; configure archive directory, archive roots (auto-scan and register external zips in `catalog.db`), vault directory and Foxmail data directory |
 
 ### Pages
@@ -110,7 +110,7 @@ Foxmail Accounts and Vault Backups list local and backed-up account directories,
 | Vault | Vault Collect | Collect mailboxes into Foxmail account directories |
 | Vault | Foxmail Accounts | Accounts under local `Profiles/` or `Storage/` and archive action |
 | Vault | Vault Backups | Restore, rename, delete and reveal backed-up accounts |
-| Vault | Ingest into Foxmail | Start/stop the read-only IMAP service, eligible accounts and live log |
+| Vault | Ingest into Foxmail | Select/select all accounts and batch ingest automatically; start/stop the read-only IMAP service, eligible accounts and live log |
 | System | Operation Log | Collect/archive/restore/delete/rename history |
 | System | Settings | Directory configuration and archive root management |
 
@@ -170,7 +170,10 @@ flowchart TB
 4. Cancelling a task packs downloaded messages into `*_已取消.zip`; failures keep the work directory for retry; retrying a completed task with missing messages first extracts the old zip and re-fetches only missing UIDs.
 5. Vault collection also runs one account at a time: writes into `.collect-<mailbox>.partial`, then renames on success; interruption keeps the temporary directory and later runs resume from the maximum `mail_uid` in `mail_box_info`.
 6. Foxmail for Mac account directories are produced by `foxmailprofile`: schema comes from a local template profile when available, otherwise the built-in schema; messages are stored at `Mail/(mailid>>5 &31)/(mailid &31)/<mailid>.mail`.
-7. Ingest into Foxmail starts an in-process read-only IMAP server where account names are vault directory names; `imapserver` reads `messages.db` and `Mail/` on demand and never writes files.
+7. Ingest into Foxmail supports selecting/selecting all accounts for automatic batch ingest:
+   - macOS: copy backup directories directly into Foxmail `Profiles/` and restart Foxmail.
+   - Windows: create non-SSL local IMAP account shells (fixed aliases) from the embedded template under `Storage/`, register them in `FMStorage.list`, start the read-only IMAP service and let Foxmail receive mail automatically.
+   - Manual mode: still starts the read-only IMAP service; `imapserver` reads `messages.db` and `Mail/` by backup directory name or alias and never writes files.
 8. Archive/restore on Windows quits Foxmail when needed and registers or removes accounts in `FMStorage.list` byte-for-byte; macOS identifies accounts by the presence of `messages.db`.
 
 ### IMAP fault tolerance
@@ -285,6 +288,8 @@ GO_BIN=/path/to/go1.20.14/bin/go VERSION=1.0.0 bash scripts/build-mac.sh
 - Mailbox passwords / app passwords exist only in memory during the request and task lifetime: they are never written to databases, archive zips, logs, `vault.json` or Foxmail configuration; they are dropped when tasks finish, fail or are cancelled.
 - Vault directories containing Windows Foxmail accounts may include plaintext / near-plaintext credentials in `Account.rec0`; treat the vault as sensitive data and reset passwords after archiving offboarding accounts.
 - The read-only IMAP ingest service neither modifies the vault nor Foxmail's data directory; every mutating IMAP command is rejected.
+  - Windows automatic batch ingest quits Foxmail, creates new local IMAP account directories and registers them in `FMStorage.list` (create-only, never overwrite).
+  - macOS automatic batch ingest copies selected backup directories into `Profiles/`.
 - There is no "write back to IMAP" feature: archiving and backup never write messages to a mailbox server.
 - Logs and error messages never include password fields; retrying a task requires entering the mailbox password again.
 
@@ -303,7 +308,7 @@ All endpoints live under `/api`. Success responses are `{ "ok": true, "data": ..
 | Search | `GET /api/search` (`q`, `subject`, `body`, `sender`, `recipient`, `attachment`, repeatable `mailbox`, `sent_from/to`, `received_from/to`, `page`, `size`) |
 | Vault | `GET /api/vault/state`, `POST /api/vault/reveal`, `POST /api/vault/events/clear`, `POST /api/vault/accounts/{archive\|restore\|delete\|rename}`, `POST /api/vault/foxmail/{quit\|open}` |
 | Collect | `POST /api/vault/collect`, `GET /api/vault/collect/status`, `POST /api/vault/collect/cancel` |
-| Ingest | `GET /api/push/state`, `POST /api/push/start`, `POST /api/push/stop` |
+| Ingest | `GET /api/push/state`, `POST /api/push/start`, `POST /api/push/stop`, `POST /api/push/ingest` (`accounts`, `port`, `password`; automatic batch ingest by platform) |
 
 See [docs/使用指南.md](docs/使用指南.md) for parameters and workflows.
 
@@ -342,6 +347,8 @@ The last mainstream browsers for Windows 7 are Chrome 109, Edge 109 and Firefox 
 ### The ingesting account does not appear in Foxmail?
 
 - Verify the IMAP account settings: server `127.0.0.1`, the port shown in the page, **SSL unchecked**, account name equal to a directory listed under "accounts available for ingest", password equal to the displayed password.
+- If Foxmail reports that Tencent Enterprise Mail accounts cannot use non-SSL login and SSL cannot be unchecked: when adding the account manually, use a placeholder address such as `wanhoujun@local.test` for the email account; the read-only service falls back to matching by the local part before `@`. Alternatively use automatic batch ingest.
+- Windows automatic batch ingest requires the default local password `foxmail`; Foxmail shows a fixed alias for generated accounts, and the account card displays the mapping to the backup account.
 - Ingested mail arrives as a new account; it does not merge into an existing account with the same name in Foxmail. Prefer the listed directory names.
 - If port 143 is taken, change it to e.g. 1143 in the page, restart the service and update the port in Foxmail.
 
@@ -376,7 +383,7 @@ foxmail-archive/
 │   ├── imapclient/              TLS IMAP client and batched FETCH
 │   ├── archiver/                preflight, task queue, download fault tolerance, packaging, Foxmail import
 │   ├── foxmailprofile/          Foxmail for Mac account directory builder and resume
-│   ├── foxmailenv/              platform detection, FMStorage.list, processes and browser
+│   ├── foxmailenv/              platform detection, FMStorage.list, processes, browser and embedded Windows ingest template
 │   ├── vault/                   account management, collect jobs and events
 │   ├── imapserver/              read-only IMAP4rev1 subset server
 │   ├── httpapi/ webui/          REST/SSE/static server and embedded frontend build

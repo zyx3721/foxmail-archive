@@ -229,6 +229,7 @@ export interface CollectStatus {
 export interface PushAccount {
   name: string;
   path: string;
+  login_name?: string;
   folders: number;
   mails: number;
   folder_list: { name: string; mails: number }[];

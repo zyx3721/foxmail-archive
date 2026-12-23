@@ -1,0 +1,260 @@
+package foxmailenv
+
+import (
+	"bytes"
+	"compress/gzip"
+	"crypto/rand"
+	"crypto/sha256"
+	"embed"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+//go:embed wintemplate/account.cfg wintemplate/account.htb wintemplate/account.rec0.gz
+var winTemplateFS embed.FS
+
+const (
+	// WindowsIngestPassword is the local password encoded in the embedded Windows account template.
+	WindowsIngestPassword = "foxmail"
+	winTemplateEmail      = "template1@local.test"
+	winTemplateLocal      = "template1"
+	winTemplateDomain     = "local.test"
+	winTemplateRec0Size   = 2097280
+	winIngestPort         = 143
+)
+
+// ErrFoxmailAccountExists means the target Foxmail account directory or FMStorage.list entry already exists.
+var ErrFoxmailAccountExists = errors.New("Foxmail 中已存在该账号")
+
+// CreatedImapAccount describes a Windows Foxmail account shell generated from the embedded template.
+type CreatedImapAccount struct {
+	AccountName string
+	LoginEmail  string
+	Dir         string
+}
+
+// WindowsImapLoginEmail returns a deterministic 20-character local.test alias for a backup account.
+// The fixed length matches the placeholder in Account.rec0 so all replacements keep record sizes intact.
+func WindowsImapLoginEmail(accountName string) string {
+	base := strings.ToLower(strings.TrimSpace(accountName))
+	localPart := base
+	if i := strings.IndexByte(base, '@'); i > 0 {
+		localPart = base[:i]
+	}
+	var prefix strings.Builder
+	for i := 0; i < len(localPart) && prefix.Len() < 4; i++ {
+		c := localPart[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+			prefix.WriteByte(c)
+		}
+	}
+	for prefix.Len() < 4 {
+		prefix.WriteByte('x')
+	}
+	sum := sha256.Sum256([]byte(base))
+	h := hex.EncodeToString(sum[:])
+	return prefix.String() + h[:5] + "@" + winTemplateDomain
+}
+
+func utf16LEASCII(s string) []byte {
+	out := make([]byte, len(s)*2)
+	for i := 0; i < len(s); i++ {
+		out[i*2] = s[i]
+	}
+	return out
+}
+
+func replaceFixedLen(data, old, next []byte, want int) ([]byte, error) {
+	if len(old) != len(next) {
+		return nil, fmt.Errorf("内置模板替换长度不一致：%d != %d", len(old), len(next))
+	}
+	if got := bytes.Count(data, old); got != want {
+		return nil, fmt.Errorf("内置模板格式异常：期望匹配 %d 处，实际 %d 处", want, got)
+	}
+	return bytes.ReplaceAll(data, old, next), nil
+}
+
+func loadWinTemplate() (cfg, htb, rec []byte, err error) {
+	cfg, err = winTemplateFS.ReadFile("wintemplate/account.cfg")
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("读取内置模板 account.cfg 失败：%w", err)
+	}
+	htb, err = winTemplateFS.ReadFile("wintemplate/account.htb")
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("读取内置模板 account.htb 失败：%w", err)
+	}
+	gz, err := winTemplateFS.ReadFile("wintemplate/account.rec0.gz")
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("读取内置模板 account.rec0 失败：%w", err)
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(gz))
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("解压内置模板失败：%w", err)
+	}
+	defer zr.Close()
+	rec, err = io.ReadAll(zr)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("读取内置模板内容失败：%w", err)
+	}
+	if len(rec) != winTemplateRec0Size {
+		return nil, nil, nil, fmt.Errorf("内置模板大小异常：%d", len(rec))
+	}
+	return cfg, htb, rec, nil
+}
+
+func patchWinTemplatePort(rec []byte, port int) error {
+	if port <= 0 {
+		port = winIngestPort
+	}
+	if port > 65535 {
+		return fmt.Errorf("端口不合法：%d", port)
+	}
+	if port == winIngestPort {
+		return nil
+	}
+	prefix := make([]byte, 0, 24)
+	prefix = append(prefix, 12, 0, 0, 0)
+	prefix = append(prefix, []byte("IncomingPort")...)
+	prefix = append(prefix, 3, 0, 0, 0)
+	count := 0
+	off := 0
+	for {
+		i := bytes.Index(rec[off:], prefix)
+		if i < 0 {
+			break
+		}
+		idx := off + i + len(prefix)
+		if idx+4 > len(rec) {
+			return errors.New("内置模板格式异常：IncomingPort 缺少端口值")
+		}
+		binary.LittleEndian.PutUint32(rec[idx:idx+4], uint32(port))
+		count++
+		off = idx + 4
+	}
+	if count == 0 {
+		return errors.New("内置模板格式异常：未找到 IncomingPort 字段")
+	}
+	return nil
+}
+
+func buildWinTemplateFiles(accountName string, port int) (loginEmail string, cfg, htb, rec []byte, err error) {
+	accountName, err = SafeAccountName(accountName)
+	if err != nil {
+		return "", nil, nil, nil, err
+	}
+	loginEmail = WindowsImapLoginEmail(accountName)
+	aliasLocal := strings.TrimSuffix(loginEmail, "@"+winTemplateDomain)
+	if len(loginEmail) != len(winTemplateEmail) || len(aliasLocal) != len(winTemplateLocal) {
+		return "", nil, nil, nil, errors.New("账号别名长度异常")
+	}
+	cfg, htb, rec, err = loadWinTemplate()
+	if err != nil {
+		return "", nil, nil, nil, err
+	}
+	rec, err = replaceFixedLen(rec, []byte(winTemplateEmail), []byte(loginEmail), 6)
+	if err != nil {
+		return "", nil, nil, nil, err
+	}
+	rec, err = replaceFixedLen(rec, utf16LEASCII(winTemplateEmail), utf16LEASCII(loginEmail), 2)
+	if err != nil {
+		return "", nil, nil, nil, err
+	}
+	rec, err = replaceFixedLen(rec, utf16LEASCII(winTemplateLocal), utf16LEASCII(aliasLocal), 4)
+	if err != nil {
+		return "", nil, nil, nil, err
+	}
+	cfg, err = replaceFixedLen(cfg, utf16LEASCII(winTemplateLocal), utf16LEASCII(aliasLocal), 1)
+	if err != nil {
+		return "", nil, nil, nil, err
+	}
+	if err := patchWinTemplatePort(rec, port); err != nil {
+		return "", nil, nil, nil, err
+	}
+	return loginEmail, cfg, htb, rec, nil
+}
+
+func newWinGID() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("生成账号 GID 失败：%w", err)
+	}
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	s := strings.ToUpper(hex.EncodeToString(b))
+	return s[0:8] + "-" + s[8:12] + "-" + s[12:16] + "-" + s[16:20] + "-" + s[20:32], nil
+}
+
+// CreateWindowsImapAccount creates a minimal Foxmail Windows IMAP account shell from the embedded template.
+// The account points at 127.0.0.1:<port>, uses non-SSL and the default local password encoded in the template.
+func CreateWindowsImapAccount(root, accountName string, port int) (CreatedImapAccount, error) {
+	if !IsWindows {
+		return CreatedImapAccount{}, errors.New("仅 Windows 支持创建 Foxmail 本地 IMAP 账号")
+	}
+	accountName, err := SafeAccountName(accountName)
+	if err != nil {
+		return CreatedImapAccount{}, err
+	}
+	root = strings.TrimSpace(root)
+	if root == "" {
+		return CreatedImapAccount{}, errors.New("还没有探测到 Foxmail 数据目录，请先在「设置」中手动填写 Foxmail 数据目录")
+	}
+	loginEmail := WindowsImapLoginEmail(accountName)
+	storageDir := filepath.Join(root, AccountsDirName())
+	targetDir := filepath.Join(storageDir, loginEmail)
+	res := CreatedImapAccount{AccountName: accountName, LoginEmail: loginEmail, Dir: targetDir}
+	if _, err := os.Stat(targetDir); err == nil {
+		return res, ErrFoxmailAccountExists
+	}
+	if ListRegistered(root)[strings.ToLower(loginEmail)] {
+		return res, ErrFoxmailAccountExists
+	}
+	_, cfg, htb, rec, err := buildWinTemplateFiles(accountName, port)
+	if err != nil {
+		return res, err
+	}
+	gid, err := newWinGID()
+	if err != nil {
+		return res, err
+	}
+	accountsPath := filepath.Join(targetDir, "Accounts")
+	if err := os.MkdirAll(accountsPath, 0o755); err != nil {
+		return res, fmt.Errorf("创建 Foxmail 账号目录失败：%w", err)
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.RemoveAll(targetDir)
+		}
+	}()
+	files := []struct {
+		name string
+		data []byte
+	}{
+		{"Account.cfg", cfg},
+		{"Account.htb", htb},
+		{"Account.rec0", rec},
+	}
+	for _, f := range files {
+		if err := os.WriteFile(filepath.Join(accountsPath, f.name), f.data, 0o644); err != nil {
+			return res, fmt.Errorf("写入 %s 失败：%w", f.name, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(targetDir, "FMStorage.gid"), []byte(gid), 0o644); err != nil {
+		return res, fmt.Errorf("写入 FMStorage.gid 失败：%w", err)
+	}
+	ok, note := RegisterAccount(root, loginEmail)
+	if !ok {
+		if strings.Contains(note, "已经有了") {
+			return res, ErrFoxmailAccountExists
+		}
+		return res, fmt.Errorf("登记 FMStorage.list 失败：%s", note)
+	}
+	cleanup = false
+	return res, nil
+}

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"foxmail-archive/internal/foxmailenv"
 	"foxmail-archive/internal/foxmailprofile"
 )
 
@@ -130,5 +131,28 @@ func TestReadOnlyImapFlow(t *testing.T) {
 	st := svc.State()
 	if logins, _ := st["stats"].(Stats); logins.Logins < 1 {
 		t.Fatalf("stats not updated: %+v", st["stats"])
+	}
+}
+
+func TestFindProfileWindowsIngestAlias(t *testing.T) {
+	backup := t.TempDir()
+	acc := filepath.Join(backup, "wanhoujun@sunline.cn")
+	b, err := foxmailprofile.Open(acc, "wanhoujun@sunline.cn", []foxmailprofile.Folder{
+		{Raw: "INBOX", Display: "收件箱"},
+	}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(func() string { return backup })
+	defer svc.Stop()
+	alias := foxmailenv.WindowsImapLoginEmail("wanhoujun@sunline.cn")
+	if p := svc.findProfile(alias); p == nil || p.Name != "wanhoujun@sunline.cn" {
+		t.Fatalf("alias %q did not resolve: %+v", alias, p)
+	}
+	if p := svc.findProfile("wanhoujun@local.test"); p == nil || p.Name != "wanhoujun@sunline.cn" {
+		t.Fatalf("prefix fallback failed: %+v", p)
 	}
 }

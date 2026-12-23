@@ -21,6 +21,7 @@ import (
 	"foxmail-archive/internal/archiver"
 	"foxmail-archive/internal/config"
 	"foxmail-archive/internal/events"
+	"foxmail-archive/internal/foxmailenv"
 	"foxmail-archive/internal/imapserver"
 	"foxmail-archive/internal/mailparse"
 	"foxmail-archive/internal/store"
@@ -1251,6 +1252,71 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request, segs []strin
 			return
 		}
 		s.ok(w, map[string]any{})
+	case "ingest":
+		if r.Method != http.MethodPost {
+			s.fail(w, 405, "method_not_allowed", "方法不允许")
+			return
+		}
+		var body struct {
+			Accounts []string `json:"accounts"`
+			Port     int      `json:"port"`
+			Password string   `json:"password"`
+		}
+		if err := decodeBody(r, &body); err != nil {
+			s.failErr(w, 400, err)
+			return
+		}
+		var (
+			report *vault.IngestReport
+			err    error
+		)
+		switch {
+		case foxmailenv.IsMac:
+			report, err = s.d.Vault.BatchIngestMac(body.Accounts)
+		case foxmailenv.IsWindows:
+			pwd := strings.TrimSpace(body.Password)
+			if pwd == "" {
+				pwd = foxmailenv.WindowsIngestPassword
+			}
+			actualPort := body.Port
+			running, curPort, curPwd := s.d.Push.Status()
+			if running {
+				pwd = curPwd
+				actualPort = curPort
+			}
+			if pwd != foxmailenv.WindowsIngestPassword {
+				s.fail(w, 400, "error", "Windows 自动批量灌入仅支持默认本机口令 foxmail，请将口令改回 foxmail 后重试，或使用手动灌入")
+				return
+			}
+			if actualPort <= 0 {
+				actualPort = 143
+			}
+			if !running {
+				port, startErr := s.d.Push.Start(actualPort, pwd)
+				if startErr != nil {
+					s.failErr(w, 400, startErr)
+					return
+				}
+				actualPort = port
+			}
+			report, err = s.d.Vault.BatchIngestWindows(body.Accounts, actualPort)
+		default:
+			s.fail(w, 400, "error", "当前平台不支持自动批量灌入")
+			return
+		}
+		if err != nil {
+			s.failErr(w, 400, err)
+			return
+		}
+		if report != nil && report.Created > 0 {
+			s.d.Push.AddLog(fmt.Sprintf("自动批量灌入完成：新建 %d 个，跳过 %d 个，失败 %d 个", report.Created, report.Skipped, report.Failed))
+			for _, it := range report.Items {
+				if it.Status == "created" && it.LoginEmail != "" && !strings.EqualFold(it.LoginEmail, it.Name) {
+					s.d.Push.AddLog("Foxmail 账号别名：" + it.LoginEmail + " → " + it.Name)
+				}
+			}
+		}
+		s.ok(w, report)
 	default:
 		s.fail(w, 404, "not_found", "接口不存在")
 	}

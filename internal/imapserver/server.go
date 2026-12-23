@@ -22,6 +22,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"foxmail-archive/internal/buildinfo"
+	"foxmail-archive/internal/foxmailenv"
 	"foxmail-archive/internal/imaputf7"
 	"foxmail-archive/internal/mailparse"
 )
@@ -335,6 +336,7 @@ type Stats struct {
 type accountView struct {
 	Name       string `json:"name"`
 	Path       string `json:"path"`
+	LoginName  string `json:"login_name,omitempty"`
 	Folders    int    `json:"folders"`
 	Mails      int    `json:"mails"`
 	FolderList []struct {
@@ -444,6 +446,11 @@ func (s *Service) findProfile(username string) *Profile {
 	items := s.refresh(false)
 	if p, ok := items[key]; ok {
 		return p
+	}
+	for _, p := range items {
+		if strings.EqualFold(foxmailenv.WindowsImapLoginEmail(p.Name), key) {
+			return p
+		}
 	}
 	local := key
 	if i := strings.IndexByte(key, '@'); i > 0 {
@@ -568,6 +575,9 @@ func (s *Service) State() map[string]any {
 		folders := p.Folders()
 		total := 0
 		av := accountView{Name: p.Name, Path: p.Path, Folders: len(folders)}
+		if foxmailenv.IsWindows {
+			av.LoginName = foxmailenv.WindowsImapLoginEmail(p.Name)
+		}
 		for _, f := range folders {
 			cnt := len(p.Mails(f.BoxID))
 			total += cnt
@@ -594,6 +604,21 @@ func (s *Service) LogLines(limit int) []string {
 		limit = len(s.logs)
 	}
 	return append([]string{}, s.logs[len(s.logs)-limit:]...)
+}
+
+// Status returns the current listener state for handlers that need to reuse or start the service.
+func (s *Service) Status() (running bool, port int, password string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.running, s.port, s.password
+}
+
+// AddLog appends a message to the push service log ring.
+func (s *Service) AddLog(text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	s.log(text, "")
 }
 
 type connState struct {

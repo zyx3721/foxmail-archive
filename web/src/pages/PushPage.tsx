@@ -1,19 +1,43 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, fmtSize, PushState } from '../api';
+import { api, fmtSize, PushState, VaultState } from '../api';
 import { Badge, Button, Card, Empty, Field, Input, useToast } from '../ui';
+
+interface IngestItem {
+  name: string;
+  login_email?: string;
+  dir?: string;
+  status: string;
+  message?: string;
+}
+
+interface IngestReport {
+  items: IngestItem[];
+  created: number;
+  skipped: number;
+  failed: number;
+  opened: boolean;
+  open_error?: string;
+}
 
 export default function PushPage() {
   const { toast } = useToast();
   const qc = useQueryClient();
   const [port, setPort] = useState(143);
   const [password, setPassword] = useState('foxmail');
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [ingestReport, setIngestReport] = useState<IngestReport | null>(null);
   const logRef = useRef<HTMLPreElement>(null);
 
   const { data: state } = useQuery({
     queryKey: ['pushState'],
     queryFn: () => api<PushState>('/push/state'),
     refetchInterval: 2000,
+  });
+  const { data: vault } = useQuery({
+    queryKey: ['vaultState'],
+    queryFn: () => api<VaultState>('/vault/state'),
+    refetchInterval: 15000,
   });
 
   useEffect(() => {
@@ -26,6 +50,28 @@ export default function PushPage() {
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [state?.log?.length]);
+
+  const accountNamesKey = (state?.accounts || []).map(a => a.name).join('\n');
+  useEffect(() => {
+    const names = new Set((state?.accounts || []).map(a => a.name));
+    setSelected(prev => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const name of prev) {
+        if (names.has(name)) next.add(name);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [accountNamesKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const accounts = state?.accounts || [];
+  const selectedNames = accounts.filter(a => selected.has(a.name)).map(a => a.name);
+  const allSelected = accounts.length > 0 && selectedNames.length === accounts.length;
+  const isWin = vault?.is_win ?? true;
+  const currentPort = state?.running ? state.port : Number(port) || 143;
+  const currentPwd = state?.running ? state.password : password || 'foxmail';
+  const winPwdOk = !isWin || currentPwd === 'foxmail';
 
   const startMut = useMutation({
     mutationFn: () =>
@@ -48,11 +94,59 @@ export default function PushPage() {
     },
     onError: (e: Error) => toast(e.message, 'err'),
   });
+  const ingestMut = useMutation({
+    mutationFn: () =>
+      api<IngestReport>('/push/ingest', {
+        body: {
+          accounts: selectedNames,
+          port: Number(currentPort) || 143,
+          password: currentPwd,
+        },
+      }),
+    onSuccess: res => {
+      setIngestReport(res);
+      if (res.open_error) {
+        toast(`已创建 ${res.created} 个账号，但${res.open_error}`, 'warn');
+      } else if (res.failed > 0) {
+        toast(`批量灌入完成：成功 ${res.created}，跳过 ${res.skipped}，失败 ${res.failed}`, 'warn');
+      } else if (res.created === 0) {
+        toast(
+          res.skipped > 0
+            ? `所选 ${res.skipped} 个账号已存在于 Foxmail，未重复创建`
+            : '没有可灌入的账号',
+          'info'
+        );
+      } else {
+        toast(
+          isWin
+            ? `已自动灌入 ${res.created} 个账号，Foxmail 将自动收取`
+            : `已自动导入 ${res.created} 个账号并打开 Foxmail`,
+          'ok'
+        );
+      }
+      setSelected(new Set());
+      qc.invalidateQueries({ queryKey: ['pushState'] });
+      qc.invalidateQueries({ queryKey: ['vaultState'] });
+      qc.invalidateQueries({ queryKey: ['overview'] });
+    },
+    onError: (e: Error) => toast(e.message, 'err'),
+  });
 
   if (!state) return <Empty text="加载中…" />;
   const running = state.running;
-  const showPort = running ? state.port : Number(port) || 143;
-  const showPwd = running ? state.password : password || 'foxmail';
+  const showPort = currentPort;
+  const showPwd = currentPwd;
+  const toggleAccount = (name: string) => {
+    setSelected(prev => {
+      const next = new Set(prev);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  };
+  const toggleAll = () => {
+    setSelected(allSelected ? new Set() : new Set(accounts.map(a => a.name)));
+  };
   const copyText = async (text: string, okMsg: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -185,6 +279,10 @@ export default function PushPage() {
                 灌进去之后是新下载的一批邮件，不会合并进 Foxmail
                 里原来的同名账号；大账号第一次收会比较久，中途断了重收会自动续。
               </p>
+              <p className="mt-1 text-[11px] leading-relaxed text-fg-muted">
+                腾讯企业邮账号若无法取消勾选 SSL，可把 Foxmail 「邮件帐号」改为占位地址（例如
+                wanhoujun@local.test ）；本机服务会按 @ 前名称回退匹配备份目录。
+              </p>
             </div>
           </div>
         </div>
@@ -192,47 +290,146 @@ export default function PushPage() {
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card
-          title={`可以灌进去的账号（${state.accounts?.length ?? 0}）`}
-          extra={<span className="text-xs text-fg-muted">账号名就是备份库目录名</span>}
+          title={`可以灌进去的账号（${accounts.length}）`}
+          extra={
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <label className="flex cursor-pointer items-center gap-1.5 text-xs text-fg-secondary">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-blue-600"
+                  checked={allSelected}
+                  disabled={accounts.length === 0}
+                  onChange={toggleAll}
+                />
+                全选
+              </label>
+              <Button
+                size="sm"
+                variant="softSuccess"
+                disabled={!vault || selectedNames.length === 0 || ingestMut.isPending || !winPwdOk}
+                onClick={() => ingestMut.mutate()}
+              >
+                {ingestMut.isPending ? '灌入中…' : `自动批量灌入（${selectedNames.length}）`}
+              </Button>
+            </div>
+          }
         >
-          {(state.accounts?.length ?? 0) === 0 ? (
+          <div className="mb-3 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 px-3 py-2 text-xs leading-relaxed text-fg-muted">
+            {!vault
+              ? '正在检测平台…'
+              : isWin
+                ? 'Windows：自动批量灌入会使用程序内置模板在 Foxmail 创建本地 IMAP 账号，并启动本机只读服务让 Foxmail 自动收取；账号在 Foxmail 中显示为固定别名，实际对应关系见卡片下方。'
+                : 'macOS：自动批量灌入会直接把所选账号目录复制到 Foxmail Profiles 并重新打开 Foxmail，不需要启动只读 IMAP 服务。'}
+            {isWin && !winPwdOk && (
+              <div className="mt-1 text-red-600 dark:text-red-400">
+                Windows 自动批量灌入仅支持默认本机口令 foxmail；当前口令已修改，请改回 foxmail
+                或使用手动灌入。
+              </div>
+            )}
+          </div>
+          {accounts.length === 0 ? (
             <Empty text="备份库里还没有含 messages.db + Mail/ 的账号目录。先在「备份库采集」或「Foxmail 账号 → 存档」准备账号。" />
           ) : (
             <div className="space-y-2">
-              {state.accounts.map(a => (
+              {accounts.map(a => (
                 <div
                   key={a.name}
                   className="rounded-lg border border-slate-100 dark:border-slate-800 px-3 py-2"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-mono text-xs font-medium text-fg">{a.name}</span>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs text-fg-muted">
-                        {a.folders} 个文件夹 · {a.mails} 封
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => copyText(a.name, '账号名已复制')}
-                        className="text-[11px] font-medium text-blue-600 transition-colors hover:text-blue-700 hover:underline dark:text-blue-400 dark:hover:text-blue-300"
-                      >
-                        复制账号名
-                      </button>
+                  <div className="flex items-start gap-2.5">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-blue-600"
+                      checked={selected.has(a.name)}
+                      onChange={() => toggleAccount(a.name)}
+                      aria-label={`选择 ${a.name}`}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-mono text-xs font-medium text-fg">{a.name}</span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs text-fg-muted">
+                            {a.folders} 个文件夹 · {a.mails} 封
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => copyText(a.name, '账号名已复制')}
+                            className="text-[11px] font-medium text-blue-600 transition-colors hover:text-blue-700 hover:underline dark:text-blue-400 dark:hover:text-blue-300"
+                          >
+                            复制账号名
+                          </button>
+                        </div>
+                      </div>
+                      {isWin && a.login_name && (
+                        <div className="mt-1 font-mono text-[11px] text-fg-muted">
+                          Foxmail 登录名：{a.login_name}
+                        </div>
+                      )}
+                      {a.folder_list && a.folder_list.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          {a.folder_list.map((f, i) => (
+                            <span
+                              key={i}
+                              className="rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-2 py-0.5 text-[11px] text-fg-muted"
+                            >
+                              {f.name} {f.mails}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
-                  {a.folder_list && a.folder_list.length > 0 && (
-                    <div className="mt-1.5 flex flex-wrap gap-1.5">
-                      {a.folder_list.map((f, i) => (
-                        <span
-                          key={i}
-                          className="rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-2 py-0.5 text-[11px] text-fg-muted"
-                        >
-                          {f.name} {f.mails}
-                        </span>
-                      ))}
-                    </div>
-                  )}
                 </div>
               ))}
+            </div>
+          )}
+          {ingestReport && (
+            <div className="mt-3 rounded-lg border border-slate-200 dark:border-slate-700 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-fg">批量灌入结果</span>
+                <span className="text-xs text-fg-muted">
+                  成功 {ingestReport.created} · 跳过 {ingestReport.skipped} · 失败{' '}
+                  {ingestReport.failed}
+                </span>
+              </div>
+              {ingestReport.open_error && (
+                <div className="mt-1 text-xs text-amber-600 dark:text-amber-400">
+                  {ingestReport.open_error}
+                </div>
+              )}
+              <div className="mt-2 space-y-1.5">
+                {ingestReport.items.map(it => (
+                  <div
+                    key={it.name}
+                    className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-mono text-fg">{it.name}</span>
+                      {it.login_email && it.login_email !== it.name && (
+                        <span className="ml-2 font-mono text-fg-muted">→ {it.login_email}</span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge
+                        tone={
+                          it.status === 'created'
+                            ? 'green'
+                            : it.status === 'skipped'
+                              ? 'amber'
+                              : 'red'
+                        }
+                      >
+                        {it.status === 'created'
+                          ? '已创建'
+                          : it.status === 'skipped'
+                            ? '已跳过'
+                            : '失败'}
+                      </Badge>
+                      {it.message && <span className="text-fg-muted">{it.message}</span>}
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </Card>

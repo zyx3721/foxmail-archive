@@ -75,7 +75,7 @@
 
 ### 备份库与灌入 Foxmail
 
-「Foxmail 账号」与「备份库」分别列出本机与备份库中的账号目录，支持存档、还原、改名、删除、定位、复制命令与文件夹统计；「灌入 Foxmail」启动本机只读 IMAP 服务，Foxmail 新建 IMAP 账号即可把备份库里的邮件收进客户端。
+「Foxmail 账号」与「备份库」分别列出本机与备份库中的账号目录，支持存档、还原、改名、删除、定位、复制命令与文件夹统计；「灌入 Foxmail」支持勾选/全选账号后自动批量灌入，也可启动本机只读 IMAP 服务由 Foxmail 手动新建账号收信。
 
 | Foxmail 账号 | 备份库 | 灌入 Foxmail |
 | :---: | :---: | :---: |
@@ -95,7 +95,7 @@
 | 邮件浏览 / 检索 | 按原文件夹树展开浏览归档邮件、预览正文与附件（图片自适应宽度并支持点击放大）；支持当前邮箱实时全文检索与跨全部已归档邮箱条件检索 |
 | 备份库采集 | 直连 IMAP 把整个邮箱抓成 Foxmail 账号目录；先统计文件夹再下载；显示账号与文件夹进度；支持中断后继续采集 |
 | Foxmail 账号 / 备份库 | 扫描 Foxmail 数据目录与备份库目录，支持存档、还原、改名、删除、定位、复制命令；Windows 自动按字节维护 `FMStorage.list` |
-| 灌入 Foxmail | 内置只读 IMAP 服务（默认 `127.0.0.1:143`），Foxmail 新建 IMAP 账号后按文件夹结构自己收信；全程不改动 Foxmail 数据库 |
+| 灌入 Foxmail | 内置只读 IMAP 服务（默认 `127.0.0.1:143`）与自动批量灌入：macOS 直接复制账号目录到 `Profiles/`，Windows 用内置模板生成非 SSL 本地账号并自动收取；手动模式由 Foxmail 新建 IMAP 账号收信；只读服务不改备份库 |
 | 操作记录 / 设置 | 记录采集、存档、还原、删除、改名历史，支持搜索、时间/操作筛选、详情 JSON、XLSX / XLS / CSV / TXT 导出与清空；配置归档目录、归档根（自动扫描登记外部 zip 并写入 `catalog.db`）、备份库目录与 Foxmail 数据目录 |
 
 ### 页面
@@ -110,7 +110,7 @@
 | 备份库 | 备份库采集 | 批量采集邮箱为 Foxmail 账号目录 |
 | 备份库 | Foxmail 账号 | 本机 `Profiles/` 或 `Storage/` 中的账号与存档入口 |
 | 备份库 | 备份库 | 备份账号的还原、改名、删除与定位 |
-| 备份库 | 灌入 Foxmail | 只读 IMAP 服务的启停、可灌账号与实时日志 |
+| 备份库 | 灌入 Foxmail | 勾选/全选账号并自动批量灌入；只读 IMAP 服务启停、可灌账号与实时日志 |
 | 系统 | 操作记录 | 采集/存档/还原/删除/改名历史 |
 | 系统 | 设置 | 目录配置与归档根目录管理 |
 
@@ -170,7 +170,10 @@ flowchart TB
 4. 任务取消时，已下载部分会打包成 `*_已取消.zip`；任务失败时保留工作目录供重试续传；对已完成但仍有少量失败的任务，重试会先解压旧 zip 再补抓缺失 UID。
 5. 备份库采集同样使用单队列逐账号执行：写入临时目录 `.collect-<邮箱>.partial`，成功后改名为正式目录；中断时保留临时目录，再次采集按 `mail_box_info` 的最大 `mail_uid` 续采。
 6. Foxmail for Mac 账号目录由 `foxmailprofile` 生成：`messages.db` 表结构优先读取本机模板库，否则使用内置表结构；邮件按 `Mail/(mailid>>5 &31)/(mailid &31)/<mailid>.mail` 落盘。
-7. 「灌入 Foxmail」在进程内启动只读 IMAP 服务，账号名对应备份库目录名；Foxmail 收信时由 `imapserver` 按请求实时读取 `messages.db` 与 `Mail/`，不回写任何文件。
+7. 「灌入 Foxmail」支持勾选/全选账号自动批量灌入：
+   - macOS：直接复制备份目录到 Foxmail `Profiles/` 并重启 Foxmail。
+   - Windows：使用内置模板在 `Storage/` 生成非 SSL 本地 IMAP 账号外壳（固定别名）并登记 `FMStorage.list`，再启动只读 IMAP 服务让 Foxmail 自动收取。
+   - 手动模式：仍可启动只读 IMAP 服务，`imapserver` 按备份目录名或别名读取 `messages.db` 与 `Mail/`，不回写任何文件。
 8. Windows 上的存档/还原会自动退出 Foxmail，并按字节在 `FMStorage.list` 中登记或摘除账号；macOS 上按目录内是否存在 `messages.db` 识别账号。
 
 ### IMAP 容错摘要
@@ -285,6 +288,8 @@ GO_BIN=/path/to/go1.20.14/bin/go VERSION=1.0.0 bash scripts/build-mac.sh
 - 邮箱密码 / 授权码只在 HTTP 请求与任务运行期间存在于内存：不写入数据库、归档 zip、日志、`vault.json` 或 Foxmail 配置；任务完成、失败、取消后即丢弃。
 - 备份库中如有 Windows 版 Foxmail 账号目录，`Account.rec0` 可能保存明文 / 近似明文口令；备份库请按敏感数据保管，离职账号归档后建议重置密码。
 - 只读 IMAP 灌入服务不修改备份库与 Foxmail 数据目录，所有写类 IMAP 命令均被拒绝。
+  - Windows「自动批量灌入」会退出 Foxmail 后新建本地 IMAP 账号目录并登记 `FMStorage.list`（只新增不覆盖已有账号）。
+  - macOS 自动批量灌入会复制所选备份目录到 `Profiles/`。
 - 不提供“回写 IMAP”能力：归档与备份始终不向邮箱服务器写入邮件。
 - 所有日志与错误提示均不输出密码字段；点击“重试”时必须重新输入邮箱密码。
 
@@ -303,7 +308,7 @@ GO_BIN=/path/to/go1.20.14/bin/go VERSION=1.0.0 bash scripts/build-mac.sh
 | 检索 | `GET /api/search`（`q`、`subject`、`body`、`sender`、`recipient`、`attachment`、`mailbox` 可重复、`sent_from/to`、`received_from/to`、`page`、`size`） |
 | 备份库 | `GET /api/vault/state`、`POST /api/vault/reveal`、`POST /api/vault/events/clear`、`POST /api/vault/accounts/{archive\|restore\|delete\|rename}`、`POST /api/vault/foxmail/{quit\|open}` |
 | 采集 | `POST /api/vault/collect`、`GET /api/vault/collect/status`、`POST /api/vault/collect/cancel` |
-| 灌入 | `GET /api/push/state`、`POST /api/push/start`、`POST /api/push/stop` |
+| 灌入 | `GET /api/push/state`、`POST /api/push/start`、`POST /api/push/stop`、`POST /api/push/ingest`（`accounts`、`port`、`password`，按平台自动批量灌入） |
 
 完整参数与操作流程见 [docs/使用指南.md](docs/使用指南.md)。
 
@@ -342,6 +347,8 @@ Win7 能使用的最后主流浏览器是 Chrome 109、Edge 109 与 Firefox 115 
 ### Foxmail 灌入后账号没出现？
 
 - 确认 Foxmail 账号填写的是接收服务器 `127.0.0.1`、页面显示的端口、**不勾 SSL**、账号为“可以灌进去的账号”表中的目录名、密码为页面显示的口令。
+- 若 Foxmail 提示「腾讯企业邮帐号不支持非SSL登录」或无法取消 SSL：手动新建时把「邮件帐号」改为占位地址（如 `wanhoujun@local.test`）后按上表填写，只读服务会按 `@` 前名称回退匹配备份目录；也可使用「自动批量灌入」。
+- Windows 自动批量灌入仅支持默认本机口令 `foxmail`，Foxmail 中账号显示为固定别名，页面卡片会显示登录名与备份账号对应关系。
 - 灌入生成的是新收取的邮件，不会合并到 Foxmail 中已有的同名账号；建议账号名使用页面列出的目录名。
 - 若 143 端口被占用，可在页面改成 1143 后重启服务，并在 Foxmail 中同步修改端口。
 
@@ -376,7 +383,7 @@ foxmail-archive/
 │   ├── imapclient/              TLS IMAP 客户端与批量 FETCH
 │   ├── archiver/                预检、任务队列、下载容错、打包与导入 Foxmail
 │   ├── foxmailprofile/          Foxmail for Mac 账号目录生成与续采
-│   ├── foxmailenv/              平台探测、FMStorage.list、进程与浏览器
+│   ├── foxmailenv/              平台探测、FMStorage.list、进程、浏览器与内置 Windows 灌入模板
 │   ├── vault/                   账号管理、备份库采集作业与事件
 │   ├── imapserver/              只读 IMAP4rev1 子集服务
 │   ├── httpapi/ webui/          REST/SSE/静态服务与内嵌前端构建产物
