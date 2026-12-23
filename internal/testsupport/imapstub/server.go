@@ -34,6 +34,8 @@ type Server struct {
 	User    string
 	Pass    string
 	Folders []Folder
+	// Delay slows each command response; tests set it to keep jobs running long enough to cancel.
+	Delay time.Duration
 
 	ln    net.Listener
 	mu    sync.Mutex
@@ -186,6 +188,9 @@ func (s *Server) handle(conn net.Conn) {
 		}
 		tag := parts[0]
 		cmd := strings.ToUpper(parts[1])
+		if s.Delay > 0 && cmd != "LOGOUT" {
+			time.Sleep(s.Delay)
+		}
 		rest := ""
 		if len(parts) == 3 {
 			rest = parts[2]

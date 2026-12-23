@@ -93,7 +93,7 @@
 | 导入 Foxmail | macOS 可一键生成 `Profiles/` 账号并重启 Foxmail；Windows 下载 Windows 包，或用「灌入 Foxmail」让客户端自己收信 |
 | 批量归档 | 一次粘贴一批邮箱与统一密码；支持行内单独密码、自动去重、逐行返回跳过原因；多个邮箱串行排队 |
 | 邮件浏览 / 检索 | 按原文件夹树展开浏览归档邮件、预览正文与附件（图片自适应宽度并支持点击放大）；支持当前邮箱实时全文检索与跨全部已归档邮箱条件检索 |
-| 备份库采集 | 直连 IMAP 把整个邮箱抓成 Foxmail 账号目录；先统计文件夹再下载；显示账号与文件夹进度；支持中断后继续采集、按账号或全部继续采集与耗时显示 |
+| 备份库采集 | 直连 IMAP 把整个邮箱抓成 Foxmail 账号目录；先统计文件夹再下载；显示账号与文件夹进度；支持多任务并发、任务内单独停止、中断后按账号或全部继续采集与耗时显示 |
 | Foxmail 账号 / 备份库 | 扫描 Foxmail 数据目录与备份库目录，支持存档、还原、改名、删除、定位、复制命令；Windows 自动按字节维护 `FMStorage.list` |
 | 灌入 Foxmail | 内置只读 IMAP 服务（默认 `127.0.0.1:143`）与自动批量灌入：macOS 直接复制账号目录到 `Profiles/`，Windows 用内置模板生成非 SSL 本地账号并自动收取；手动模式由 Foxmail 新建 IMAP 账号收信；只读服务不改备份库 |
 | 操作记录 / 设置 | 记录采集、存档、还原、删除、改名历史，支持搜索、时间/操作筛选、详情 JSON、XLSX / XLS / CSV / TXT 导出与清空；配置归档目录、归档根（自动扫描登记外部 zip 并写入 `catalog.db`）、备份库目录与 Foxmail 数据目录 |
@@ -168,7 +168,10 @@ flowchart TB
    - 共享进度按 1.5 秒节流写库，通过 SSE 推送
 3. 下载结束后在工作目录写入 `归档结构.json`、`邮件清单.csv` 与导入说明，再打成 zip 并清理工作目录；成功后异步生成平铺包与检索索引。
 4. 任务取消时，已下载部分会打包成 `*_已取消.zip`；任务失败时保留工作目录供重试续传；对已完成但仍有少量失败的任务，重试会先解压旧 zip 再补抓缺失 UID。
-5. 备份库采集同样使用单队列逐账号执行：写入临时目录 `.collect-<邮箱>.partial`，成功后改名为正式目录；中断时保留临时目录，再次采集按 `mail_box_info` 的最大 `mail_uid` 续采；停止后可在账号卡片点击「继续采集」或点击「全部继续采集」，只需重新输入密码。
+5. 备份库采集相关机制：
+   - 每个任务内部逐账号串行执行，可同时运行多个任务，同一邮箱不会同时在两个运行中任务里执行。
+   - 写入临时目录 `.collect-<邮箱>.partial`，成功后改名为正式目录；中断时保留临时目录，再次采集按 `mail_box_info` 的最大 `mail_uid` 续采。
+   - 停止后可在账号卡片点击「继续采集」或点击「全部继续采集」，只需重新输入密码。
 6. Foxmail for Mac 账号目录由 `foxmailprofile` 生成：`messages.db` 表结构优先读取本机模板库，否则使用内置表结构；邮件按 `Mail/(mailid>>5 &31)/(mailid &31)/<mailid>.mail` 落盘。
 7. 「灌入 Foxmail」支持勾选/全选账号自动批量灌入：
    - macOS：直接复制备份目录到 Foxmail `Profiles/` 并重启 Foxmail。
@@ -307,7 +310,7 @@ GO_BIN=/path/to/go1.20.14/bin/go VERSION=1.0.0 bash scripts/build-mac.sh
 | 浏览 | `GET /api/browse/tasks`、`GET /api/browse/tasks/{id}/{folders\|mails\|mail\|raw}`、`GET /api/browse/tasks/{id}/attachment?folder=...&name=...&index=N` |
 | 检索 | `GET /api/search`（`q`、`subject`、`body`、`sender`、`recipient`、`attachment`、`mailbox` 可重复、`sent_from/to`、`received_from/to`、`page`、`size`） |
 | 备份库 | `GET /api/vault/state`、`POST /api/vault/reveal`、`POST /api/vault/events/clear`、`POST /api/vault/accounts/{archive\|restore\|delete\|rename}`、`POST /api/vault/foxmail/{quit\|open}` |
-| 采集 | `POST /api/vault/collect`、`GET /api/vault/collect/status`、`POST /api/vault/collect/cancel` |
+| 采集 | `POST /api/vault/collect`（`emails`/`text`、`password`、`host`、`port`、`restart`，可并发提交多批）、`GET /api/vault/collect/status`（`running`、`job`、`recent`）、`POST /api/vault/collect/cancel`（`id` 停止指定任务；省略 `id` 停止最新运行中任务） |
 | 灌入 | `GET /api/push/state`、`POST /api/push/start`、`POST /api/push/stop`、`POST /api/push/ingest`（`accounts`、`port`、`password`，按平台自动批量灌入） |
 
 完整参数与操作流程见 [docs/使用指南.md](docs/使用指南.md)。

@@ -30,8 +30,9 @@ type Service struct {
 	// Emit notifies the HTTP/SSE layer that vault/collect state changed.
 	Emit func(event string)
 
-	jobMu      sync.Mutex
-	job        *CollectJob
+	jobMu sync.Mutex
+	job   *CollectJob
+	// recentJobs holds jobs newest first; running jobs are never trimmed.
 	recentJobs []*CollectJob
 }
 

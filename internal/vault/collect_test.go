@@ -2,8 +2,10 @@ package vault
 
 import (
 	"crypto/tls"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +13,43 @@ import (
 	"foxmail-archive/internal/imapclient"
 	"foxmail-archive/internal/testsupport/imapstub"
 )
+
+func newCollectTestService(t *testing.T) (*Service, string) {
+	t.Helper()
+	base := t.TempDir()
+	backup := filepath.Join(base, "backup")
+	cfg := &config.Config{
+		AppDir: base, DataDir: filepath.Join(base, "data"), VaultPath: filepath.Join(base, "data", "vault.json"),
+		TmpDir: filepath.Join(base, "tmp"), DefaultArchiveDir: filepath.Join(base, "archive"),
+	}
+	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	vc := cfg.LoadVault()
+	vc.BackupDir = backup
+	if err := cfg.SaveVault(vc); err != nil {
+		t.Fatal(err)
+	}
+	return New(cfg, nil), backup
+}
+
+func waitCollectJob(t *testing.T, svc *Service, id string) CollectJobView {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		status := svc.CollectStatus()
+		if recent, ok := status["recent"].([]CollectJobView); ok {
+			for _, v := range recent {
+				if v.ID == id && v.Status != "running" {
+					return v
+				}
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("collect job %s did not finish", id)
+	return CollectJobView{}
+}
 
 func TestCollectEndToEnd(t *testing.T) {
 	mail1 := []byte("From: Zhang <a@b.com>\r\nTo: c@d.com\r\nSubject: =?UTF-8?B?5rWL6K+V6YCa55+l?=\r\nDate: Mon, 21 Dec 2026 10:30:00 +0800\r\nMessage-ID: <m1@x>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nhello collect body\r\n")
@@ -143,5 +182,160 @@ func TestCollectResumableFlags(t *testing.T) {
 	acc := view.Accounts[0]
 	if acc.Status != "cancelled" || !acc.Resumable {
 		t.Fatalf("cancelled account should be resumable: %+v", acc)
+	}
+}
+
+func TestCollectCancelThenResume(t *testing.T) {
+	var mails []imapstub.Mail
+	for i := 1; i <= 5; i++ {
+		raw := []byte(fmt.Sprintf("From: A <a@b.com>\r\nTo: c@d.com\r\nSubject: mail %d\r\nDate: Mon, 21 Dec 2026 10:30:00 +0800\r\nMessage-ID: <m%d@x>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nbody %d\r\n", i, i, i))
+		mails = append(mails, imapstub.Mail{
+			UID: uint32(i), Raw: raw,
+			Date: time.Date(2026, 12, 21, 10, 30, 0, 0, time.FixedZone("CST", 8*3600)),
+		})
+	}
+	stub, err := imapstub.Start("zhangsan@example.com", "pw", []imapstub.Folder{{Name: "INBOX", Mails: mails}})
+	if err != nil {
+		t.Fatalf("stub: %v", err)
+	}
+	defer stub.Close()
+	stub.Delay = 40 * time.Millisecond
+	imapclient.TLSConfigHook = func() *tls.Config { return &tls.Config{InsecureSkipVerify: true} }
+	defer func() { imapclient.TLSConfigHook = nil }()
+
+	svc, _ := newCollectTestService(t)
+	started, err := svc.StartCollect([]string{"zhangsan@example.com"}, "pw", "127.0.0.1", stub.Port(), false)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if err := svc.CancelCollect(started.ID); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	cancelled := waitCollectJob(t, svc, started.ID)
+	if cancelled.Status != "cancelled" || len(cancelled.Accounts) != 1 || !cancelled.Accounts[0].Resumable {
+		t.Fatalf("cancelled job: %+v", cancelled)
+	}
+
+	resumed, err := svc.StartCollect([]string{"zhangsan@example.com"}, "pw", "127.0.0.1", stub.Port(), false)
+	if err != nil {
+		t.Fatalf("resume start: %v", err)
+	}
+	done := waitCollectJob(t, svc, resumed.ID)
+	if done.Status != "success" || len(done.Accounts) != 1 || done.Accounts[0].Status != "success" || done.Accounts[0].Mails != 5 {
+		t.Fatalf("resumed job: %+v", done)
+	}
+}
+
+func TestCollectConcurrentJobs(t *testing.T) {
+	imapclient.TLSConfigHook = func() *tls.Config { return &tls.Config{InsecureSkipVerify: true} }
+	defer func() { imapclient.TLSConfigHook = nil }()
+	svc, backup := newCollectTestService(t)
+
+	startStub := func(user string) *imapstub.Server {
+		raw := []byte(fmt.Sprintf("From: A <a@b.com>\r\nTo: c@d.com\r\nSubject: %s\r\nDate: Mon, 21 Dec 2026 10:30:00 +0800\r\nMessage-ID: <1@x>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nbody\r\n", user))
+		stub, err := imapstub.Start(user, "pw", []imapstub.Folder{{Name: "INBOX", Mails: []imapstub.Mail{{
+			UID: 1, Raw: raw, Date: time.Date(2026, 12, 21, 10, 30, 0, 0, time.FixedZone("CST", 8*3600)),
+		}}}})
+		if err != nil {
+			t.Fatalf("stub: %v", err)
+		}
+		stub.Delay = 20 * time.Millisecond
+		t.Cleanup(stub.Close)
+		return stub
+	}
+	stubA, stubB := startStub("a@example.com"), startStub("b@example.com")
+	viewA, err := svc.StartCollect([]string{"a@example.com"}, "pw", "127.0.0.1", stubA.Port(), false)
+	if err != nil {
+		t.Fatalf("start a: %v", err)
+	}
+	viewB, err := svc.StartCollect([]string{"b@example.com"}, "pw", "127.0.0.1", stubB.Port(), false)
+	if err != nil {
+		t.Fatalf("start b: %v", err)
+	}
+	doneA := waitCollectJob(t, svc, viewA.ID)
+	doneB := waitCollectJob(t, svc, viewB.ID)
+	if doneA.Status != "success" || doneB.Status != "success" {
+		t.Fatalf("concurrent jobs: a=%+v b=%+v", doneA, doneB)
+	}
+	for _, name := range []string{"a@example.com", "b@example.com"} {
+		if _, err := os.Stat(filepath.Join(backup, name)); err != nil {
+			t.Fatalf("missing backup %s: %v", name, err)
+		}
+	}
+	status := svc.CollectStatus()
+	if running, _ := status["running"].(bool); running {
+		t.Fatal("running should be false after jobs finish")
+	}
+	if recent, _ := status["recent"].([]CollectJobView); len(recent) < 2 {
+		t.Fatalf("recent jobs = %d, want at least 2", len(recent))
+	}
+}
+
+func TestCollectCancelByIDAndBusyEmail(t *testing.T) {
+	svc, _ := newCollectTestService(t)
+	busy := &CollectJob{
+		ID: "run-1", Status: "running",
+		Accounts: []*CollectAccount{{Email: "a@example.com", Status: "running"}},
+		cancel:   make(chan struct{}), done: make(chan struct{}),
+	}
+	svc.jobMu.Lock()
+	svc.job = busy
+	svc.recentJobs = []*CollectJob{busy}
+	svc.jobMu.Unlock()
+
+	if _, err := svc.StartCollect([]string{"A@example.com"}, "pw", "127.0.0.1", 1, false); err == nil ||
+		!strings.Contains(err.Error(), "正在其他采集任务中执行") {
+		t.Fatalf("busy email should be rejected, err=%v", err)
+	}
+	if err := svc.CancelCollect("missing-id"); err == nil || !strings.Contains(err.Error(), "不存在") {
+		t.Fatalf("missing job cancel err=%v", err)
+	}
+	if err := svc.CancelCollect("run-1"); err != nil {
+		t.Fatalf("cancel by id: %v", err)
+	}
+	select {
+	case <-busy.cancel:
+	default:
+		t.Fatal("cancel channel was not closed")
+	}
+	svc.jobMu.Lock()
+	busy.Status = "cancelled"
+	svc.jobMu.Unlock()
+	if err := svc.CancelCollect("run-1"); err == nil || !strings.Contains(err.Error(), "已结束") {
+		t.Fatalf("finished job cancel err=%v", err)
+	}
+
+	// Failed accounts are no longer active in a running job and do not block new jobs.
+	svc.jobMu.Lock()
+	svc.recentJobs = []*CollectJob{{
+		ID: "run-2", Status: "running",
+		Accounts: []*CollectAccount{{Email: "c@example.com", Status: "fail"}, {Email: "d@example.com", Status: "waiting"}},
+	}}
+	gotBusy := svc.busyCollectEmailsLocked([]string{"c@example.com", "d@example.com", "e@example.com"})
+	svc.jobMu.Unlock()
+	if len(gotBusy) != 1 || gotBusy[0] != "d@example.com" {
+		t.Fatalf("busy emails = %v, want [d@example.com]", gotBusy)
+	}
+}
+
+func TestTrimRecentJobsKeepsRunning(t *testing.T) {
+	svc := &Service{}
+	running := &CollectJob{ID: "running", Status: "running"}
+	for i := 0; i < collectKeepJobs+5; i++ {
+		svc.recentJobs = append(svc.recentJobs, &CollectJob{ID: fmt.Sprintf("job-%d", i), Status: "success"})
+	}
+	svc.recentJobs = append(svc.recentJobs, running)
+	svc.trimRecentJobsLocked()
+	if len(svc.recentJobs) != collectKeepJobs {
+		t.Fatalf("recent jobs = %d, want %d", len(svc.recentJobs), collectKeepJobs)
+	}
+	found := false
+	for _, j := range svc.recentJobs {
+		if j.ID == "running" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("running job should not be trimmed")
 	}
 }

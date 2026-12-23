@@ -1175,7 +1175,14 @@ func (s *Server) handleVault(w http.ResponseWriter, r *http.Request, segs []stri
 				s.fail(w, 405, "method_not_allowed", "方法不允许")
 				return
 			}
-			if err := s.d.Vault.CancelCollect(); err != nil {
+			var body struct {
+				ID string `json:"id"`
+			}
+			if err := decodeBody(r, &body); err != nil {
+				s.failErr(w, 400, err)
+				return
+			}
+			if err := s.d.Vault.CancelCollect(body.ID); err != nil {
 				s.failErr(w, 400, err)
 				return
 			}

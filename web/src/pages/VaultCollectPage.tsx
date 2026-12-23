@@ -12,6 +12,7 @@ import {
   ProgressBar,
   statusTone,
   Textarea,
+  Tooltip,
   useToast,
 } from '../ui';
 
@@ -61,8 +62,15 @@ export default function VaultCollectPage() {
     queryFn: () => api<CollectStatus>('/vault/collect/status'),
     refetchInterval: 2000,
   });
-  const job = statusQ.data?.job || null;
-  const running = statusQ.data?.running || false;
+  const jobs = statusQ.data?.recent || [];
+  const runningCount = jobs.filter(j => j.status === 'running').length;
+  const busyEmails = new Set<string>();
+  for (const j of jobs) {
+    if (j.status !== 'running') continue;
+    for (const a of j.accounts || []) {
+      if (a.status === 'waiting' || a.status === 'running') busyEmails.add(a.email.toLowerCase());
+    }
+  }
 
   const startMut = useMutation({
     mutationFn: () =>
@@ -76,7 +84,7 @@ export default function VaultCollectPage() {
         },
       }),
     onSuccess: () => {
-      toast('采集任务已启动，按顺序逐账号执行', 'ok');
+      toast('采集任务已启动，可在下方任务列表查看进度', 'ok');
       setPassword('');
       qc.invalidateQueries({ queryKey: ['collectStatus'] });
     },
@@ -84,7 +92,7 @@ export default function VaultCollectPage() {
   });
 
   const cancelMut = useMutation({
-    mutationFn: () => api('/vault/collect/cancel', { method: 'POST', body: {} }),
+    mutationFn: (id: string) => api('/vault/collect/cancel', { method: 'POST', body: { id } }),
     onSuccess: () => toast('已发送停止请求，已采部分会保留', 'ok'),
     onError: (e: Error) => toast(e.message, 'err'),
   });
@@ -118,12 +126,6 @@ export default function VaultCollectPage() {
     onError: (e: Error) => toast(e.message, 'err'),
   });
 
-  const elapsed = job ? collectElapsedSeconds(job) : null;
-  const canResume = !!job && job.status !== 'running';
-  const resumableEmails = canResume
-    ? (job.accounts || []).filter(a => a.resumable).map(a => a.email)
-    : [];
-
   return (
     <div className="space-y-4">
       <Card
@@ -138,7 +140,7 @@ export default function VaultCollectPage() {
           <Field
             className="lg:col-span-3"
             label="要采集的邮箱（一行一个，逗号/空格/分号分隔也可）"
-            hint="同一批可用统一密码；某个账号密码不同，请拆成另一批或使用命令行。采集结果写入「备份库目录」，可在设置里查看当前目录。"
+            hint="同一批可用统一密码；某个账号密码不同，请拆成另一批或使用命令行。可连续提交多批任务，同一邮箱不会同时在两个运行中任务里采集。采集结果写入「备份库目录」，可在设置里查看当前目录。"
           >
             <Textarea
               rows={8}
@@ -177,20 +179,11 @@ export default function VaultCollectPage() {
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 variant="primary"
-                disabled={running || startMut.isPending || !text.trim() || !password}
+                disabled={startMut.isPending || !text.trim() || !password}
                 onClick={() => startMut.mutate()}
               >
-                {startMut.isPending ? '提交中…' : running ? '正在采集中…' : '开始采集'}
+                {startMut.isPending ? '提交中…' : '开始采集'}
               </Button>
-              {running && (
-                <Button
-                  variant="softDanger"
-                  disabled={cancelMut.isPending}
-                  onClick={() => cancelMut.mutate()}
-                >
-                  停止
-                </Button>
-              )}
             </div>
             <div className="rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 p-2.5 text-xs leading-relaxed text-fg-muted">
               说明：采集生成的是 Foxmail for Mac 账号目录格式。Windows 上采到备份库后，请在「灌入
@@ -204,121 +197,174 @@ export default function VaultCollectPage() {
       <Card
         title="任务进度"
         extra={
-          job ? (
-            <div className="flex flex-wrap items-center gap-2">
-              {resumableEmails.length > 0 && (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  onClick={() => openResume({ job, emails: resumableEmails })}
-                >
-                  全部继续采集（{resumableEmails.length}）
-                </Button>
-              )}
-              <Badge tone={statusTone(job.status)}>
-                {ACCOUNT_STATUS[job.status] || job.status}
-              </Badge>
-              {job.current && <span className="text-xs text-fg-muted">当前：{job.current}</span>}
-            </div>
+          runningCount > 0 ? (
+            <span className="text-xs text-fg-muted">{runningCount} 个任务运行中</span>
           ) : null
         }
       >
-        {!job && <Empty text="还没有采集任务。粘贴邮箱名单、填写统一密码后开始。" />}
-        {job && (
-          <div className="space-y-3">
-            <div className="text-xs text-fg-muted">
-              开始 {job.started}
-              {job.finished ? ` · 结束 ${job.finished}` : ''}
-              {elapsed !== null ? ` · 耗时 ${fmtDuration(elapsed)}` : ''} · {job.host}:{job.port}
-            </div>
-            {job.error && job.status !== 'partial' && !(job.accounts || []).some(a => a.error) && (
-              <div className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-xs leading-relaxed text-red-700 dark:text-red-300">
-                {job.error}
-              </div>
-            )}
-            <div className="space-y-3">
-              {(job.accounts || []).map(a => {
-                const pct = accountPercent(a);
-                return (
-                  <div
-                    key={a.email}
-                    className="rounded-lg border border-slate-200 dark:border-slate-700 p-3"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+        {jobs.length === 0 && <Empty text="还没有采集任务。粘贴邮箱名单、填写统一密码后开始。" />}
+        {jobs.length > 0 && (
+          <div className="space-y-4">
+            {jobs.map(job => {
+              const elapsed = collectElapsedSeconds(job);
+              const resumableEmails = (job.accounts || [])
+                .filter(a => a.resumable && !busyEmails.has(a.email.toLowerCase()))
+                .map(a => a.email);
+              return (
+                <div
+                  key={job.id}
+                  className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-4"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-sm font-medium text-fg">{a.email}</span>
-                        <Badge tone={statusTone(a.status)}>
-                          {ACCOUNT_STATUS[a.status] || a.status}
+                        <Badge tone={statusTone(job.status)}>
+                          {ACCOUNT_STATUS[job.status] || job.status}
                         </Badge>
                         <span className="text-xs text-fg-muted">
-                          {a.folders_done}/{a.folders_total} 文件夹 · {a.mails} 封 ·{' '}
-                          {fmtSize(a.bytes)}
+                          开始 {job.started}
+                          {job.finished ? ` · 结束 ${job.finished}` : ''}
+                          {elapsed !== null ? ` · 耗时 ${fmtDuration(elapsed)}` : ''} · {job.host}:
+                          {job.port}
                         </span>
-                        {a.failed > 0 && <Badge tone="amber">{a.failed} 封失败</Badge>}
                       </div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-medium text-fg-muted">{pct.toFixed(0)}%</span>
-                        {canResume && a.resumable && (
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            onClick={() => openResume({ job, emails: [a.email] })}
-                          >
-                            继续采集
-                          </Button>
-                        )}
-                      </div>
+                      {job.current && (
+                        <div className="text-xs text-fg-muted">当前：{job.current}</div>
+                      )}
                     </div>
-                    <div className="mt-2">
-                      <ProgressBar
-                        value={pct}
-                        tone={
-                          a.status === 'success' ? 'green' : a.status === 'fail' ? 'red' : 'blue'
-                        }
-                      />
+                    <div className="flex flex-wrap items-center gap-2">
+                      {resumableEmails.length > 0 && (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={() => openResume({ job, emails: resumableEmails })}
+                        >
+                          全部继续采集（{resumableEmails.length}）
+                        </Button>
+                      )}
+                      {job.status === 'running' && (
+                        <Button
+                          size="sm"
+                          variant="softDanger"
+                          disabled={cancelMut.isPending}
+                          onClick={() => cancelMut.mutate(job.id)}
+                        >
+                          停止
+                        </Button>
+                      )}
                     </div>
-                    {a.error && (
-                      <div
-                        className={
-                          'mt-2 rounded-md px-2.5 py-1.5 text-xs leading-relaxed ' +
-                          (a.status === 'fail'
-                            ? 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'
-                            : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300')
-                        }
-                      >
-                        {a.error}
-                      </div>
-                    )}
-                    {a.folders && a.folders.length > 0 && (
-                      <div className="mt-2 grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
-                        {a.folders.map((f, i) => {
-                          const fp = f.total > 0 ? (f.done / f.total) * 100 : 0;
-                          return (
-                            <div
-                              key={i}
-                              className="rounded-md border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 px-2.5 py-1.5"
-                            >
-                              <div className="flex items-center justify-between gap-2 text-xs">
-                                <span className="truncate text-fg-secondary">{f.name}</span>
-                                <span className="whitespace-nowrap tabular-nums text-fg-muted">
-                                  {f.done}/{f.total}
-                                  {f.total === 0 ? ' 空' : ''}
-                                </span>
-                              </div>
-                              <ProgressBar
-                                value={fp}
-                                className="mt-1 h-1"
-                                tone={f.total > 0 && f.done >= f.total ? 'green' : 'blue'}
-                              />
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
                   </div>
-                );
-              })}
-            </div>
+                  {job.error &&
+                    job.status !== 'partial' &&
+                    !(job.accounts || []).some(a => a.error) && (
+                      <div className="mt-3 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-xs leading-relaxed text-red-700 dark:text-red-300">
+                        {job.error}
+                      </div>
+                    )}
+                  <div className="mt-3 space-y-3">
+                    {(job.accounts || []).map(a => {
+                      const pct = accountPercent(a);
+                      const isBusy = busyEmails.has(a.email.toLowerCase());
+                      return (
+                        <div
+                          key={a.email}
+                          className="rounded-lg border border-slate-200 dark:border-slate-700 p-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-sm font-medium text-fg">
+                                {a.email}
+                              </span>
+                              <Badge tone={statusTone(a.status)}>
+                                {ACCOUNT_STATUS[a.status] || a.status}
+                              </Badge>
+                              <span className="text-xs text-fg-muted">
+                                {a.folders_done}/{a.folders_total} 文件夹 · {a.mails} 封 ·{' '}
+                                {fmtSize(a.bytes)}
+                              </span>
+                              {a.failed > 0 && <Badge tone="amber">{a.failed} 封失败</Badge>}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-medium text-fg-muted">
+                                {pct.toFixed(0)}%
+                              </span>
+                              {a.resumable &&
+                                (isBusy ? (
+                                  <Tooltip content="该邮箱正在其他任务中采集">
+                                    <span>
+                                      <Button size="sm" variant="primary" disabled>
+                                        继续采集
+                                      </Button>
+                                    </span>
+                                  </Tooltip>
+                                ) : (
+                                  <Button
+                                    size="sm"
+                                    variant="primary"
+                                    onClick={() => openResume({ job, emails: [a.email] })}
+                                  >
+                                    继续采集
+                                  </Button>
+                                ))}
+                            </div>
+                          </div>
+                          <div className="mt-2">
+                            <ProgressBar
+                              value={pct}
+                              tone={
+                                a.status === 'success'
+                                  ? 'green'
+                                  : a.status === 'fail'
+                                    ? 'red'
+                                    : 'blue'
+                              }
+                            />
+                          </div>
+                          {a.error && (
+                            <div
+                              className={
+                                'mt-2 rounded-md px-2.5 py-1.5 text-xs leading-relaxed ' +
+                                (a.status === 'fail'
+                                  ? 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'
+                                  : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300')
+                              }
+                            >
+                              {a.error}
+                            </div>
+                          )}
+                          {a.folders && a.folders.length > 0 && (
+                            <div className="mt-2 grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
+                              {a.folders.map((f, i) => {
+                                const fp = f.total > 0 ? (f.done / f.total) * 100 : 0;
+                                return (
+                                  <div
+                                    key={i}
+                                    className="rounded-md border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 px-2.5 py-1.5"
+                                  >
+                                    <div className="flex items-center justify-between gap-2 text-xs">
+                                      <span className="truncate text-fg-secondary">{f.name}</span>
+                                      <span className="whitespace-nowrap tabular-nums text-fg-muted">
+                                        {f.done}/{f.total}
+                                        {f.total === 0 ? ' 空' : ''}
+                                      </span>
+                                    </div>
+                                    <ProgressBar
+                                      value={fp}
+                                      className="mt-1 h-1"
+                                      tone={f.total > 0 && f.done >= f.total ? 'green' : 'blue'}
+                                    />
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </Card>
