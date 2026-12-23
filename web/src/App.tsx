@@ -20,7 +20,7 @@ interface PageMeta {
   title: string;
   subtitle: string;
   icon: IconName;
-  count?: 'accounts' | 'backups';
+  count?: 'accounts' | 'backups' | 'tasks';
 }
 
 const NAV: { group: string; items: PageMeta[] }[] = [
@@ -52,6 +52,7 @@ const NAV: { group: string; items: PageMeta[] }[] = [
         title: '归档任务',
         subtitle: '提交归档、查看进度、下载与导入',
         icon: 'tasks',
+        count: 'tasks',
       },
       {
         id: 'batch',
@@ -203,6 +204,7 @@ function AppInner() {
 
   const accountCount = vault?.accounts?.length ?? 0;
   const backupCount = vault?.backups?.length ?? 0;
+  const taskCount = archiveStats?.total_tasks ?? 0;
 
   useEffect(() => {
     const onHash = () => {
@@ -318,7 +320,9 @@ function AppInner() {
                       ? accountCount
                       : it.count === 'backups'
                         ? backupCount
-                        : null;
+                        : it.count === 'tasks'
+                          ? taskCount
+                          : null;
                   return (
                     <button
                       key={it.id}
