@@ -5,6 +5,7 @@ import {
   Badge,
   Button,
   Card,
+  Confirm,
   Empty,
   Field,
   Input,
@@ -57,6 +58,9 @@ export default function VaultCollectPage() {
     null
   );
   const [resumePassword, setResumePassword] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<{ job: CollectJob; email?: string } | null>(
+    null
+  );
 
   const statusQ = useQuery({
     queryKey: ['collectStatus'],
@@ -106,6 +110,24 @@ export default function VaultCollectPage() {
     setResumeTarget(null);
     setResumePassword('');
   };
+  const deleteMut = useMutation({
+    mutationFn: () => {
+      if (!deleteTarget) throw new Error('没有选择要删除的任务');
+      return api('/vault/collect/delete', {
+        method: 'POST',
+        body: deleteTarget.email
+          ? { id: deleteTarget.job.id, emails: [deleteTarget.email] }
+          : { id: deleteTarget.job.id },
+      });
+    },
+    onSuccess: () => {
+      toast(deleteTarget?.email ? '已删除邮箱及临时目录' : '已删除任务及临时目录', 'ok');
+      setDeleteTarget(null);
+      qc.invalidateQueries({ queryKey: ['collectStatus'] });
+    },
+    onError: (e: Error) => toast(e.message, 'err'),
+  });
+
   const resumeMut = useMutation({
     mutationFn: () => {
       if (!resumeTarget) throw new Error('没有可继续采集的邮箱');
@@ -207,6 +229,12 @@ export default function VaultCollectPage() {
             {jobs.map(job => {
               const elapsed = collectElapsedSeconds(job);
               const canResumeJob = job.status !== 'running';
+              const canDeleteJob = canResumeJob && !!job.deletable;
+              const jobDeleteBusy =
+                canDeleteJob &&
+                (job.accounts || []).some(
+                  a => a.resumable && busyEmails.has(a.email.toLowerCase())
+                );
               const resumableEmails = canResumeJob
                 ? (job.accounts || [])
                     .filter(a => a.resumable && !busyEmails.has(a.email.toLowerCase()))
@@ -244,6 +272,24 @@ export default function VaultCollectPage() {
                           全部继续采集（{resumableEmails.length}）
                         </Button>
                       )}
+                      {canDeleteJob &&
+                        (jobDeleteBusy ? (
+                          <Tooltip content="任务中有邮箱正在其他任务中采集，暂不能删除">
+                            <span>
+                              <Button size="sm" variant="softDanger" disabled>
+                                全部删除
+                              </Button>
+                            </span>
+                          </Tooltip>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="softDanger"
+                            onClick={() => setDeleteTarget({ job })}
+                          >
+                            全部删除
+                          </Button>
+                        ))}
                       {job.status === 'running' && (
                         <Button
                           size="sm"
@@ -309,6 +355,25 @@ export default function VaultCollectPage() {
                                     继续采集
                                   </Button>
                                 ))}
+                              {canDeleteJob &&
+                                a.resumable &&
+                                (isBusy ? (
+                                  <Tooltip content="该邮箱正在其他任务中采集，暂不能删除">
+                                    <span>
+                                      <Button size="sm" variant="softDanger" disabled>
+                                        删除
+                                      </Button>
+                                    </span>
+                                  </Tooltip>
+                                ) : (
+                                  <Button
+                                    size="sm"
+                                    variant="softDanger"
+                                    onClick={() => setDeleteTarget({ job, email: a.email })}
+                                  >
+                                    删除
+                                  </Button>
+                                ))}
                             </div>
                           </div>
                           <div className="mt-2">
@@ -371,6 +436,23 @@ export default function VaultCollectPage() {
           </div>
         )}
       </Card>
+
+      <Confirm
+        open={!!deleteTarget}
+        danger
+        title={deleteTarget?.email ? `删除邮箱 · ${deleteTarget.email}` : '删除采集任务'}
+        message={
+          deleteTarget?.email
+            ? '将删除该邮箱在任务中的记录，并删除备份库目录下的 .collect-<邮箱>.partial 临时目录；已完成的备份账号不受影响。'
+            : '将删除该采集任务及其中未完成邮箱的 .collect-<邮箱>.partial 临时目录；已完成的备份账号不受影响。'
+        }
+        confirmText={deleteMut.isPending ? '删除中…' : '确认删除'}
+        confirmDisabled={deleteMut.isPending}
+        onConfirm={() => deleteMut.mutate()}
+        onCancel={() => {
+          if (!deleteMut.isPending) setDeleteTarget(null);
+        }}
+      />
 
       <Modal
         open={!!resumeTarget}

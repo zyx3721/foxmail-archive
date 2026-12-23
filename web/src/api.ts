@@ -219,6 +219,7 @@ export interface CollectJob {
   port: number;
   accounts: CollectAccount[];
   error?: string;
+  deletable?: boolean;
 }
 
 export interface CollectStatus {

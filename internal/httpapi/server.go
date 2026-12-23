@@ -1208,6 +1208,24 @@ func (s *Server) handleVault(w http.ResponseWriter, r *http.Request, segs []stri
 				return
 			}
 			s.ok(w, view)
+		case "delete":
+			if r.Method != http.MethodPost {
+				s.fail(w, 405, "method_not_allowed", "方法不允许")
+				return
+			}
+			var body struct {
+				ID     string   `json:"id"`
+				Emails []string `json:"emails"`
+			}
+			if err := decodeBody(r, &body); err != nil {
+				s.failErr(w, 400, err)
+				return
+			}
+			if err := s.d.Vault.DeleteCollectJob(body.ID, body.Emails); err != nil {
+				s.failErr(w, 400, err)
+				return
+			}
+			s.ok(w, s.d.Vault.CollectStatus())
 		default:
 			s.fail(w, 404, "not_found", "接口不存在")
 		}

@@ -173,6 +173,7 @@ flowchart TB
    - 写入临时目录 `.collect-<邮箱>.partial`，成功后改名为正式目录；每写入一封邮件即提交一次临时账号目录数据库事务，中断时保留已提交进度。
    - 任务状态保存到 `data/collect_jobs.json`（不含密码）；服务重启后恢复最近任务，读取 `.partial` 目录的已提交进度，并将未完成账号标记为可继续采集。
    - 停止后可在账号卡片点击「继续采集」或点击「全部继续采集」，只需重新输入密码，并在原任务内继续，不新增任务。
+   - 停止或服务重启恢复中断任务后，任务卡片显示「全部删除」、可继续账号卡片显示「删除」；确认后删除任务/账号记录并清理备份库下对应的 `.collect-<邮箱>.partial` 临时目录，已完成的备份账号不受影响。
 6. Foxmail for Mac 账号目录由 `foxmailprofile` 生成：`messages.db` 表结构优先读取本机模板库，否则使用内置表结构；邮件按 `Mail/(mailid>>5 &31)/(mailid &31)/<mailid>.mail` 落盘。
 7. 「灌入 Foxmail」支持勾选/全选账号自动批量灌入：
    - macOS：直接复制备份目录到 Foxmail `Profiles/` 并重启 Foxmail。
@@ -311,7 +312,7 @@ GO_BIN=/path/to/go1.20.14/bin/go VERSION=1.0.0 bash scripts/build-mac.sh
 | 浏览 | `GET /api/browse/tasks`、`GET /api/browse/tasks/{id}/{folders\|mails\|mail\|raw}`、`GET /api/browse/tasks/{id}/attachment?folder=...&name=...&index=N` |
 | 检索 | `GET /api/search`（`q`、`subject`、`body`、`sender`、`recipient`、`attachment`、`mailbox` 可重复、`sent_from/to`、`received_from/to`、`page`、`size`） |
 | 备份库 | `GET /api/vault/state`、`POST /api/vault/reveal`、`POST /api/vault/events/clear`、`POST /api/vault/accounts/{archive\|restore\|delete\|rename}`、`POST /api/vault/foxmail/{quit\|open}` |
-| 采集 | `POST /api/vault/collect`（`emails`/`text`、`password`、`host`、`port`、`restart`，可并发提交多批）、`POST /api/vault/collect/resume`（`id`、`emails`、`password`，在原任务内继续指定邮箱）、`GET /api/vault/collect/status`（`running`、`job`、`recent`）、`POST /api/vault/collect/cancel`（`id` 停止指定任务；省略 `id` 停止最新运行中任务） |
+| 采集 | `POST /api/vault/collect`（`emails`/`text`、`password`、`host`、`port`、`restart`，可并发提交多批）、`POST /api/vault/collect/resume`（`id`、`emails`、`password`，在原任务内继续指定邮箱）、`GET /api/vault/collect/status`（`running`、`job`、`recent`）、`POST /api/vault/collect/cancel`（`id` 停止指定任务；省略 `id` 停止最新运行中任务）、`POST /api/vault/collect/delete`（`id`，可选 `emails`；删除停止/中断任务或指定邮箱并清理 `.collect-<邮箱>.partial`） |
 | 灌入 | `GET /api/push/state`、`POST /api/push/start`、`POST /api/push/stop`、`POST /api/push/ingest`（`accounts`、`port`、`password`，按平台自动批量灌入） |
 
 完整参数与操作流程见 [docs/使用指南.md](docs/使用指南.md)。

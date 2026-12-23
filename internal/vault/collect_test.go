@@ -560,6 +560,131 @@ func TestCollectRestoreOrphanPartialDir(t *testing.T) {
 	}
 }
 
+func TestDeleteCollectJobAndPartialDirs(t *testing.T) {
+	svc, backup := newCollectTestService(t)
+	partialA := filepath.Join(backup, ".collect-a@example.com.partial")
+	partialC := filepath.Join(backup, ".collect-c@example.com.partial")
+	for _, dir := range []string{partialA, partialC, filepath.Join(backup, "c@example.com")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(partialA, "x.bin"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	job := &CollectJob{
+		ID: "stop-1", Status: "partial", Deletable: true,
+		Accounts: []*CollectAccount{
+			{Email: "c@example.com", Status: "success"},
+			{Email: "a@example.com", Status: "cancelled", Resumable: true, Error: "已停止"},
+		},
+		cancel: make(chan struct{}), done: make(chan struct{}),
+	}
+	svc.jobMu.Lock()
+	svc.recentJobs = []*CollectJob{job}
+	svc.job = job
+	svc.jobMu.Unlock()
+
+	if err := svc.DeleteCollectJob(job.ID, nil); err != nil {
+		t.Fatalf("delete job: %v", err)
+	}
+	if recent, _ := svc.CollectStatus()["recent"].([]CollectJobView); len(recent) != 0 {
+		t.Fatalf("recent jobs after delete = %+v", recent)
+	}
+	for _, gone := range []string{partialA, partialC} {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Fatalf("partial dir %s should be removed, err=%v", gone, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(backup, "c@example.com")); err != nil {
+		t.Fatalf("completed backup must stay: %v", err)
+	}
+
+	running := &CollectJob{
+		ID: "running-1", Status: "running", Deletable: true,
+		Accounts: []*CollectAccount{{Email: "r@example.com", Status: "running"}},
+	}
+	nonDeletable := &CollectJob{
+		ID: "fail-1", Status: "fail",
+		Accounts: []*CollectAccount{{Email: "f@example.com", Status: "fail", Resumable: true}},
+	}
+	svc.jobMu.Lock()
+	svc.recentJobs = []*CollectJob{running, nonDeletable}
+	svc.jobMu.Unlock()
+	if err := svc.DeleteCollectJob("running-1", nil); err == nil || !strings.Contains(err.Error(), "正在运行") {
+		t.Fatalf("running delete err=%v", err)
+	}
+	if err := svc.DeleteCollectJob("fail-1", nil); err == nil || !strings.Contains(err.Error(), "只有已停止") {
+		t.Fatalf("non-deletable delete err=%v", err)
+	}
+}
+
+func TestDeleteCollectAccountAndBusyGuard(t *testing.T) {
+	svc, backup := newCollectTestService(t)
+	partialA := filepath.Join(backup, ".collect-a@example.com.partial")
+	partialB := filepath.Join(backup, ".collect-b@example.com.partial")
+	for _, dir := range []string{partialA, partialB} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	job := &CollectJob{
+		ID: "stop-2", Status: "cancelled", Deletable: true,
+		Accounts: []*CollectAccount{
+			{Email: "a@example.com", Status: "cancelled", Resumable: true},
+			{Email: "b@example.com", Status: "cancelled", Resumable: true},
+		},
+		cancel: make(chan struct{}), done: make(chan struct{}),
+	}
+	svc.jobMu.Lock()
+	svc.recentJobs = []*CollectJob{job}
+	svc.jobMu.Unlock()
+
+	if err := svc.DeleteCollectJob("stop-2", []string{"a@example.com"}); err != nil {
+		t.Fatalf("delete account: %v", err)
+	}
+	if _, err := os.Stat(partialA); !os.IsNotExist(err) {
+		t.Fatalf("deleted account partial should be removed: %v", err)
+	}
+	if _, err := os.Stat(partialB); err != nil {
+		t.Fatalf("other account partial should stay: %v", err)
+	}
+	recent, _ := svc.CollectStatus()["recent"].([]CollectJobView)
+	if len(recent) != 1 || len(recent[0].Accounts) != 1 || recent[0].Accounts[0].Email != "b@example.com" {
+		t.Fatalf("job after account delete: %+v", recent)
+	}
+
+	// A mailbox busy in another running job must not lose its partial directory.
+	busyJob := &CollectJob{
+		ID: "busy-3", Status: "running",
+		Accounts: []*CollectAccount{{Email: "b@example.com", Status: "waiting"}},
+	}
+	svc.jobMu.Lock()
+	svc.recentJobs = append([]*CollectJob{busyJob}, svc.recentJobs...)
+	svc.jobMu.Unlock()
+	if err := svc.DeleteCollectJob("stop-2", []string{"b@example.com"}); err == nil ||
+		!strings.Contains(err.Error(), "正在其他采集任务中执行") {
+		t.Fatalf("busy delete err=%v", err)
+	}
+	if _, err := os.Stat(partialB); err != nil {
+		t.Fatalf("busy partial must stay: %v", err)
+	}
+
+	svc.jobMu.Lock()
+	svc.recentJobs = svc.recentJobs[1:]
+	svc.jobMu.Unlock()
+	if err := svc.DeleteCollectJob("stop-2", []string{"b@example.com"}); err != nil {
+		t.Fatalf("delete last account: %v", err)
+	}
+	if recent, _ := svc.CollectStatus()["recent"].([]CollectJobView); len(recent) != 0 {
+		t.Fatalf("job should be removed after last account deleted: %+v", recent)
+	}
+	if _, err := os.Stat(partialB); !os.IsNotExist(err) {
+		t.Fatalf("last account partial should be removed: %v", err)
+	}
+}
+
 func TestTrimRecentJobsKeepsRunning(t *testing.T) {
 	svc := &Service{}
 	running := &CollectJob{ID: "running", Status: "running"}

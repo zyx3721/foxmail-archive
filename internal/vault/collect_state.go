@@ -3,6 +3,8 @@ package vault
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -308,6 +310,128 @@ func readPartialProgress(partialDir string) (int, int64, map[string]partialFolde
 		}
 	}
 	return mails, totalBytes, folders, true
+}
+
+// DeleteCollectJob removes a stopped/interrupted job or selected accounts and their partial dirs.
+func (s *Service) DeleteCollectJob(id string, emails []string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return errors.New("缺少采集任务 ID")
+	}
+	seen := map[string]bool{}
+	var targets []string
+	for _, e := range emails {
+		e = strings.ToLower(strings.TrimSpace(e))
+		if e == "" || seen[e] {
+			continue
+		}
+		seen[e] = true
+		targets = append(targets, e)
+	}
+	s.jobMu.Lock()
+	jobIdx := -1
+	var job *CollectJob
+	for i, j := range s.recentJobs {
+		if j.ID == id {
+			job = j
+			jobIdx = i
+			break
+		}
+	}
+	if job == nil {
+		s.jobMu.Unlock()
+		return errors.New("采集任务不存在或已结束")
+	}
+	if job.Status == "running" {
+		s.jobMu.Unlock()
+		return errors.New("采集任务正在运行，请先停止")
+	}
+	if !job.Deletable {
+		s.jobMu.Unlock()
+		return errors.New("只有已停止或中断的任务可以删除")
+	}
+	deleteWholeJob := len(targets) == 0
+	var deleteEmails []string
+	if deleteWholeJob {
+		for _, a := range job.Accounts {
+			deleteEmails = append(deleteEmails, strings.ToLower(a.Email))
+		}
+	} else {
+		accounts := map[string]bool{}
+		for _, a := range job.Accounts {
+			accounts[strings.ToLower(a.Email)] = true
+		}
+		for _, e := range targets {
+			if !accounts[e] {
+				s.jobMu.Unlock()
+				return fmt.Errorf("邮箱 %s 不在该采集任务中", e)
+			}
+		}
+		deleteEmails = targets
+	}
+	if busy := s.busyCollectEmailsLocked(deleteEmails); len(busy) > 0 {
+		s.jobMu.Unlock()
+		return fmt.Errorf("以下邮箱正在其他采集任务中执行，不能删除：%s", strings.Join(busy, "、"))
+	}
+	if backupDir := strings.TrimSpace(s.BackupDir()); backupDir != "" {
+		for _, e := range deleteEmails {
+			partialDir := filepath.Join(backupDir, ".collect-"+foxmailprofile.SafeDirName(e)+".partial")
+			if err := os.RemoveAll(partialDir); err != nil {
+				s.jobMu.Unlock()
+				return fmt.Errorf("删除临时目录失败（%s）：%w", e, err)
+			}
+		}
+	}
+	if deleteWholeJob {
+		s.recentJobs = append(s.recentJobs[:jobIdx], s.recentJobs[jobIdx+1:]...)
+		if s.job == job {
+			if len(s.recentJobs) > 0 {
+				s.job = s.recentJobs[0]
+			} else {
+				s.job = nil
+			}
+		}
+	} else {
+		remove := map[string]bool{}
+		for _, e := range targets {
+			remove[e] = true
+		}
+		kept := make([]*CollectAccount, 0, len(job.Accounts))
+		for _, a := range job.Accounts {
+			if !remove[strings.ToLower(a.Email)] {
+				kept = append(kept, a)
+			}
+		}
+		job.Accounts = kept
+		if len(job.Accounts) == 0 {
+			s.recentJobs = append(s.recentJobs[:jobIdx], s.recentJobs[jobIdx+1:]...)
+			if s.job == job {
+				if len(s.recentJobs) > 0 {
+					s.job = s.recentJobs[0]
+				} else {
+					s.job = nil
+				}
+			}
+		} else {
+			job.Status = collectJobStatus(job.Accounts)
+			job.Error = ""
+			if job.Status == "success" {
+				job.Deletable = false
+			} else if job.Status == "partial" || job.Status == "fail" {
+				var msgs []string
+				for _, a := range job.Accounts {
+					if a.Status == "fail" {
+						msgs = append(msgs, a.Email+"："+a.Error)
+					}
+				}
+				job.Error = strings.Join(msgs, "；")
+			}
+		}
+	}
+	s.saveCollectJobsLocked(true)
+	s.jobMu.Unlock()
+	s.notify("collect-updated")
+	return nil
 }
 
 // ShutdownCollect asks running jobs to stop and waits so partial progress is committed.
