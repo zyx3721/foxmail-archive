@@ -407,6 +407,25 @@ func (b *Builder) ExistingCount(folderDisplay string) int {
 	}
 	return 0
 }
+
+// Checkpoint commits the progress written so far and starts a new transaction,
+// so an interrupted service restart can resume from the partially written directory.
+func (b *Builder) Checkpoint() error {
+	if b.tx == nil {
+		return nil
+	}
+	if err := b.tx.Commit(); err != nil {
+		b.tx = nil
+		return err
+	}
+	tx, err := b.db.Begin()
+	if err != nil {
+		b.tx = nil
+		return err
+	}
+	b.tx = tx
+	return nil
+}
 func (b *Builder) AddMail(folderDisplay string, raw []byte) (bool, error) {
 	box := b.matchBox(folderDisplay)
 	if box == nil || len(raw) == 0 {

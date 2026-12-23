@@ -170,7 +170,8 @@ flowchart TB
 4. Cancelling a task packs downloaded messages into `*_已取消.zip`; failures keep the work directory for retry; retrying a completed task with missing messages first extracts the old zip and re-fetches only missing UIDs.
 5. Vault collection mechanics:
    - Each job runs its accounts one at a time while multiple jobs may run concurrently, and the same mailbox is never executed by two running jobs at once.
-   - Writes into `.collect-<mailbox>.partial`, then renames on success; interruption keeps the temporary directory and later runs resume from the maximum `mail_uid` in `mail_box_info`.
+   - Writes into `.collect-<mailbox>.partial`, then renames on success; each written message commits the temporary account database transaction, so interruption keeps committed progress.
+   - Job state is saved to `data/collect_jobs.json` (without passwords); after a service restart recent jobs are restored, committed progress is read from `.partial` directories, and unfinished accounts become resumable.
    - After stopping, click Resume on an account card or Resume All on the job to continue in the original job after re-entering the password; no new job is created.
 6. Foxmail for Mac account directories are produced by `foxmailprofile`: schema comes from a local template profile when available, otherwise the built-in schema; messages are stored at `Mail/(mailid>>5 &31)/(mailid &31)/<mailid>.mail`.
 7. Ingest into Foxmail supports selecting/selecting all accounts for automatic batch ingest:
@@ -280,7 +281,7 @@ GO_BIN=/path/to/go1.20.14/bin/go VERSION=1.0.0 bash scripts/build-mac.sh
 
 ### Data directory and upgrades
 
-- Runtime data: `data/tasks.db` (tasks, retries, folder progress), `data/mail_search.db` (search index), `data/settings.json`, `data/vault.json`, `data/logs/`.
+- Runtime data: `data/tasks.db` (tasks, retries, folder progress), `data/mail_search.db` (search index), `data/settings.json`, `data/vault.json`, `data/collect_jobs.json` (collect job state without passwords), `data/logs/`.
 - Archives and vault: `archive/<mailbox>/<mailbox>_<timestamp>.zip`, flat packages `*_平铺.zip`; the vault directory defaults to `<program>/backup` and can be changed in Settings.
 - To upgrade or move machines, copy the whole program directory including `data/` and `archive/`. On first start a new version backs up legacy data into `data/backup-v1-<time>/` before running additive migrations.
 
@@ -329,6 +330,7 @@ See [docs/使用指南.md](docs/使用指南.md) for parameters and workflows.
 | `data/settings.json` | `archive_dir` default archive directory and `archive_roots` registered roots |
 | `<archive root>/catalog.db` · `archives` | Scan registry for zips under archive roots: `id`, `mailbox`, `zip_path`, `zip_size`, `updated_at`; external zips not yet linked to a task get a synthetic `root_<sha1>` task for browsing and search |
 | `data/vault.json` | `backup_dir`, `foxmail_root` and up to 300 `events` records; unknown keys are preserved |
+| `data/collect_jobs.json` | Vault collection job state (up to 20 recent jobs with accounts, progress and errors, without passwords); after restart unfinished jobs are restored and committed progress is read from `.collect-<mailbox>.partial` under the vault |
 | Foxmail account dir | `messages.db` (index and `mail_fts`), `Mail/<a>/<b>/<id>.mail`, `config/key_value.db`, `.mail_archive.json` |
 | Windows `FMStorage.list` | Foxmail account registry, updated byte-for-byte preserving original line endings and encoding |
 

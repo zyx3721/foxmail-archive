@@ -170,7 +170,8 @@ flowchart TB
 4. 任务取消时，已下载部分会打包成 `*_已取消.zip`；任务失败时保留工作目录供重试续传；对已完成但仍有少量失败的任务，重试会先解压旧 zip 再补抓缺失 UID。
 5. 备份库采集相关机制：
    - 每个任务内部逐账号串行执行，可同时运行多个任务，同一邮箱不会同时在两个运行中任务里执行。
-   - 写入临时目录 `.collect-<邮箱>.partial`，成功后改名为正式目录；中断时保留临时目录，再次采集按 `mail_box_info` 的最大 `mail_uid` 续采。
+   - 写入临时目录 `.collect-<邮箱>.partial`，成功后改名为正式目录；每写入一封邮件即提交一次临时账号目录数据库事务，中断时保留已提交进度。
+   - 任务状态保存到 `data/collect_jobs.json`（不含密码）；服务重启后恢复最近任务，读取 `.partial` 目录的已提交进度，并将未完成账号标记为可继续采集。
    - 停止后可在账号卡片点击「继续采集」或点击「全部继续采集」，只需重新输入密码，并在原任务内继续，不新增任务。
 6. Foxmail for Mac 账号目录由 `foxmailprofile` 生成：`messages.db` 表结构优先读取本机模板库，否则使用内置表结构；邮件按 `Mail/(mailid>>5 &31)/(mailid &31)/<mailid>.mail` 落盘。
 7. 「灌入 Foxmail」支持勾选/全选账号自动批量灌入：
@@ -280,7 +281,7 @@ GO_BIN=/path/to/go1.20.14/bin/go VERSION=1.0.0 bash scripts/build-mac.sh
 
 ### 数据目录与升级
 
-- 运行时数据：`data/tasks.db`（任务/重试/文件夹进度）、`data/mail_search.db`（检索索引）、`data/settings.json`、`data/vault.json`、`data/logs/`。
+- 运行时数据：`data/tasks.db`（任务/重试/文件夹进度）、`data/mail_search.db`（检索索引）、`data/settings.json`、`data/vault.json`、`data/collect_jobs.json`（采集任务状态，不含密码）、`data/logs/`。
 - 归档与备份：`archive/<邮箱>/<邮箱>_<时间>.zip`、平铺包 `*_平铺.zip`；备份库目录默认 `<程序目录>/backup`，可在设置修改。
 - 升级或迁移机器时，复制整个程序目录（含 `data/` 与 `archive/`）即可；首次启动新版本会自动备份旧数据文件到 `data/backup-v1-<时间>/` 并执行兼容迁移。
 
@@ -329,6 +330,7 @@ GO_BIN=/path/to/go1.20.14/bin/go VERSION=1.0.0 bash scripts/build-mac.sh
 | `data/settings.json` | `archive_dir` 默认归档目录与 `archive_roots` 已登记归档根 |
 | `<归档根>/catalog.db` · `archives` | 归档根下 zip 的扫描登记表：`id`、`mailbox`、`zip_path`、`zip_size`、`updated_at`；未登记到任务的外部 zip 会生成 `root_<sha1>` 合成任务用于浏览与检索 |
 | `data/vault.json` | `backup_dir`、`foxmail_root` 与最多 300 条 `events` 操作记录；未知字段保留 |
+| `data/collect_jobs.json` | 备份库采集任务状态（最近 20 个任务的账号、进度与错误信息，不含密码）；服务重启后恢复未完成任务，并读取备份库下 `.collect-<邮箱>.partial` 的已提交进度 |
 | Foxmail 账号目录 | `messages.db`（索引与 `mail_fts`）、`Mail/<a>/<b>/<id>.mail`、`config/key_value.db`、`.mail_archive.json` |
 | Windows `FMStorage.list` | Foxmail 账号登记表，按字节追加 / 摘除，保持原换行与编码 |
 

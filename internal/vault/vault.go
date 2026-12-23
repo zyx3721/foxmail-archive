@@ -33,11 +33,14 @@ type Service struct {
 	jobMu sync.Mutex
 	job   *CollectJob
 	// recentJobs holds jobs newest first; running jobs are never trimmed.
-	recentJobs []*CollectJob
+	recentJobs     []*CollectJob
+	collectSavedAt time.Time
 }
 
 func New(cfg *config.Config, logger *logx.Logger) *Service {
-	return &Service{cfg: cfg, logger: logger}
+	s := &Service{cfg: cfg, logger: logger}
+	s.restoreCollectJobs()
+	return s
 }
 
 func (s *Service) notify(event string) {

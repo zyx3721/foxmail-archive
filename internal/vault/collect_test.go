@@ -10,11 +10,12 @@ import (
 	"time"
 
 	"foxmail-archive/internal/config"
+	"foxmail-archive/internal/foxmailprofile"
 	"foxmail-archive/internal/imapclient"
 	"foxmail-archive/internal/testsupport/imapstub"
 )
 
-func newCollectTestService(t *testing.T) (*Service, string) {
+func newCollectTestConfig(t *testing.T) (*config.Config, string) {
 	t.Helper()
 	base := t.TempDir()
 	backup := filepath.Join(base, "backup")
@@ -30,6 +31,12 @@ func newCollectTestService(t *testing.T) (*Service, string) {
 	if err := cfg.SaveVault(vc); err != nil {
 		t.Fatal(err)
 	}
+	return cfg, backup
+}
+
+func newCollectTestService(t *testing.T) (*Service, string) {
+	t.Helper()
+	cfg, backup := newCollectTestConfig(t)
 	return New(cfg, nil), backup
 }
 
@@ -432,6 +439,124 @@ func TestCollectCancelByIDAndBusyEmail(t *testing.T) {
 	svc.jobMu.Unlock()
 	if len(gotBusy) != 1 || gotBusy[0] != "d@example.com" {
 		t.Fatalf("busy emails = %v, want [d@example.com]", gotBusy)
+	}
+}
+
+func TestCollectRestoreAfterRestartAndResume(t *testing.T) {
+	var mails []imapstub.Mail
+	var raws [][]byte
+	for i := 1; i <= 5; i++ {
+		raw := []byte(fmt.Sprintf("From: A <a@b.com>\r\nTo: c@d.com\r\nSubject: mail %d\r\nDate: Mon, 21 Dec 2026 10:30:00 +0800\r\nMessage-ID: <m%d@x>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nbody %d\r\n", i, i, i))
+		raws = append(raws, raw)
+		mails = append(mails, imapstub.Mail{
+			UID: uint32(i), Raw: raw,
+			Date: time.Date(2026, 12, 21, 10, 30, 0, 0, time.FixedZone("CST", 8*3600)),
+		})
+	}
+	stub, err := imapstub.Start("zhangsan@example.com", "pw", []imapstub.Folder{{Name: "INBOX", Mails: mails}})
+	if err != nil {
+		t.Fatalf("stub: %v", err)
+	}
+	defer stub.Close()
+	imapclient.TLSConfigHook = func() *tls.Config { return &tls.Config{InsecureSkipVerify: true} }
+	defer func() { imapclient.TLSConfigHook = nil }()
+
+	cfg, backup := newCollectTestConfig(t)
+	partialDir := filepath.Join(backup, ".collect-zhangsan@example.com.partial")
+	builder, err := foxmailprofile.Open(partialDir, "zhangsan@example.com", []foxmailprofile.Folder{{Raw: "INBOX", Display: "收件箱"}}, "", true)
+	if err != nil {
+		t.Fatalf("open partial: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := builder.AddMail("收件箱", raws[i]); err != nil {
+			t.Fatalf("add partial mail: %v", err)
+		}
+		if err := builder.Checkpoint(); err != nil {
+			t.Fatalf("checkpoint: %v", err)
+		}
+	}
+	if _, _, err := builder.Close(); err != nil {
+		t.Fatalf("close partial: %v", err)
+	}
+
+	// Simulate a job persisted while still running before the service stopped.
+	svc1 := New(cfg, nil)
+	job := &CollectJob{
+		ID: "restore-1", Status: "running", Started: "2026-12-23 12:00:00",
+		Host: "127.0.0.1", Port: stub.Port(),
+		Accounts: []*CollectAccount{{
+			Email: "zhangsan@example.com", Status: "running",
+			FoldersTotal: 1, Folders: []CollectFolder{{Name: "收件箱", Total: 5}},
+		}},
+		cancel: make(chan struct{}), done: make(chan struct{}),
+	}
+	svc1.jobMu.Lock()
+	svc1.recentJobs = []*CollectJob{job}
+	svc1.job = job
+	svc1.saveCollectJobsLocked(true)
+	svc1.jobMu.Unlock()
+
+	svc2 := New(cfg, nil)
+	status := svc2.CollectStatus()
+	recent, _ := status["recent"].([]CollectJobView)
+	if len(recent) != 1 {
+		t.Fatalf("restored jobs = %d, want 1", len(recent))
+	}
+	restored := recent[0]
+	if restored.ID != "restore-1" || restored.Status != "cancelled" || !restored.Deletable {
+		t.Fatalf("restored job: %+v", restored)
+	}
+	acc := restored.Accounts[0]
+	if acc.Status != "cancelled" || !acc.Resumable || acc.Mails != 2 || len(acc.Folders) != 1 || acc.Folders[0].Done != 2 {
+		t.Fatalf("restored account progress: %+v", acc)
+	}
+
+	if _, err := svc2.ResumeCollect("restore-1", []string{"zhangsan@example.com"}, "pw"); err != nil {
+		t.Fatalf("resume after restart: %v", err)
+	}
+	done := waitCollectJob(t, svc2, "restore-1")
+	if done.Status != "success" || len(done.Accounts) != 1 || done.Accounts[0].Mails != 5 ||
+		done.Accounts[0].Folders[0].Done != 5 {
+		t.Fatalf("resumed job after restart: %+v", done)
+	}
+	if final, _ := svc2.CollectStatus()["recent"].([]CollectJobView); len(final) != 1 || final[0].ID != "restore-1" {
+		t.Fatalf("resume after restart should keep one job: %+v", final)
+	}
+	if _, err := os.Stat(filepath.Join(backup, "zhangsan@example.com")); err != nil {
+		t.Fatalf("missing final account dir: %v", err)
+	}
+}
+
+func TestCollectRestoreOrphanPartialDir(t *testing.T) {
+	cfg, backup := newCollectTestConfig(t)
+	partialDir := filepath.Join(backup, ".collect-lisi@example.com.partial")
+	builder, err := foxmailprofile.Open(partialDir, "lisi@example.com", []foxmailprofile.Folder{{Raw: "INBOX", Display: "收件箱"}}, "", true)
+	if err != nil {
+		t.Fatalf("open partial: %v", err)
+	}
+	raw := []byte("From: A <a@b.com>\r\nTo: c@d.com\r\nSubject: orphan\r\nDate: Mon, 21 Dec 2026 10:30:00 +0800\r\nMessage-ID: <o1@x>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\norphan body\r\n")
+	if _, err := builder.AddMail("收件箱", raw); err != nil {
+		t.Fatalf("add mail: %v", err)
+	}
+	if err := builder.Checkpoint(); err != nil {
+		t.Fatalf("checkpoint: %v", err)
+	}
+	if _, _, err := builder.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	svc := New(cfg, nil)
+	recent, _ := svc.CollectStatus()["recent"].([]CollectJobView)
+	if len(recent) != 1 {
+		t.Fatalf("recovered jobs = %d, want 1", len(recent))
+	}
+	job := recent[0]
+	if job.Status != "cancelled" || !job.Deletable || len(job.Accounts) != 1 {
+		t.Fatalf("recovered job: %+v", job)
+	}
+	acc := job.Accounts[0]
+	if acc.Email != "lisi@example.com" || !acc.Resumable || acc.Mails != 1 || acc.Bytes == 0 {
+		t.Fatalf("recovered account: %+v", acc)
 	}
 }
 

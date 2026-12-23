@@ -213,6 +213,9 @@ func (a *App) Close() {
 	if a.Archiver != nil {
 		a.Archiver.Shutdown()
 	}
+	if a.Vault != nil {
+		a.Vault.ShutdownCollect(5 * time.Second)
+	}
 	if a.srv != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_ = a.srv.Shutdown(ctx)

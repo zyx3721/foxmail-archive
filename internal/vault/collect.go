@@ -55,17 +55,18 @@ func isResumableCollectError(msg string) bool {
 }
 
 type CollectJob struct {
-	ID       string
-	Status   string // running / success / partial / fail / cancelled
-	Started  string
-	Finished string
-	Current  string
-	Host     string
-	Port     int
-	Accounts []*CollectAccount
-	Error    string
-	Password string
-	Restart  bool
+	ID        string
+	Status    string // running / success / partial / fail / cancelled
+	Started   string
+	Finished  string
+	Current   string
+	Host      string
+	Port      int
+	Accounts  []*CollectAccount
+	Error     string
+	Password  string
+	Restart   bool
+	Deletable bool
 
 	outsideMu bool
 	// targets limits runCollect to selected emails; nil means all accounts.
@@ -75,15 +76,16 @@ type CollectJob struct {
 }
 
 type CollectJobView struct {
-	ID       string           `json:"id"`
-	Status   string           `json:"status"`
-	Started  string           `json:"started"`
-	Finished string           `json:"finished,omitempty"`
-	Current  string           `json:"current,omitempty"`
-	Host     string           `json:"host"`
-	Port     int              `json:"port"`
-	Accounts []CollectAccount `json:"accounts"`
-	Error    string           `json:"error,omitempty"`
+	ID        string           `json:"id"`
+	Status    string           `json:"status"`
+	Started   string           `json:"started"`
+	Finished  string           `json:"finished,omitempty"`
+	Current   string           `json:"current,omitempty"`
+	Host      string           `json:"host"`
+	Port      int              `json:"port"`
+	Accounts  []CollectAccount `json:"accounts"`
+	Error     string           `json:"error,omitempty"`
+	Deletable bool             `json:"deletable,omitempty"`
 }
 
 func newJobID() string {
@@ -119,7 +121,7 @@ func (j *CollectJob) isTarget(email string) bool {
 func (s *Service) viewOfLocked(j *CollectJob) CollectJobView {
 	v := CollectJobView{
 		ID: j.ID, Status: j.Status, Started: j.Started, Finished: j.Finished, Current: j.Current,
-		Host: j.Host, Port: j.Port, Error: j.Error,
+		Host: j.Host, Port: j.Port, Error: j.Error, Deletable: j.Deletable,
 	}
 	v.Accounts = make([]CollectAccount, 0, len(j.Accounts))
 	for _, a := range j.Accounts {
@@ -184,6 +186,7 @@ func (s *Service) StartCollect(emails []string, password, host string, port int,
 	s.job = job
 	s.recentJobs = append([]*CollectJob{job}, s.recentJobs...)
 	s.trimRecentJobsLocked()
+	s.saveCollectJobsLocked(true)
 	view := s.viewOfLocked(job)
 	s.jobMu.Unlock()
 	s.notify("collect-updated")
@@ -262,7 +265,9 @@ func (s *Service) CancelCollect(id string) error {
 			return errors.New("该采集任务已结束，无需停止")
 		}
 	}
+	job.Deletable = true
 	job.cancelReq()
+	s.saveCollectJobsLocked(true)
 	s.jobMu.Unlock()
 	s.notify("collect-updated")
 	return nil
@@ -342,6 +347,7 @@ func (s *Service) ResumeCollect(jobID string, emails []string, password string) 
 	job.Restart = false
 	job.cancel = make(chan struct{})
 	job.done = make(chan struct{})
+	s.saveCollectJobsLocked(true)
 	view := s.viewOfLocked(job)
 	s.jobMu.Unlock()
 	s.notify("collect-updated")
@@ -399,6 +405,7 @@ func (s *Service) mutate(job *CollectJob, fn func(j *CollectJob)) {
 	s.jobMu.Lock()
 	if job != nil {
 		fn(job)
+		s.saveCollectJobsLocked(false)
 	}
 	s.jobMu.Unlock()
 	s.notify("collect-updated")
@@ -411,6 +418,7 @@ func (s *Service) mutateAndFinish(job *CollectJob, fn func(j *CollectJob)) {
 	if job != nil {
 		fn(job)
 		s.finishJob(job)
+		s.saveCollectJobsLocked(true)
 	}
 	s.jobMu.Unlock()
 	s.notify("collect-updated")
@@ -472,26 +480,9 @@ func (s *Service) runCollect(job *CollectJob) {
 
 func (s *Service) finalize(job *CollectJob) {
 	s.mutateAndFinish(job, func(j *CollectJob) {
-		success, fail, cancelled := 0, 0, 0
-		for _, a := range j.Accounts {
-			switch a.Status {
-			case "success":
-				success++
-			case "fail":
-				fail++
-			case "cancelled":
-				cancelled++
-			}
-		}
-		switch {
-		case success == len(j.Accounts) && len(j.Accounts) > 0:
-			j.Status = "success"
-		case success > 0 && (fail > 0 || cancelled > 0):
-			j.Status = "partial"
-		case fail > 0:
-			j.Status = "fail"
-		default:
-			j.Status = "cancelled"
+		j.Status = collectJobStatus(j.Accounts)
+		if j.Status == "success" {
+			j.Deletable = false
 		}
 		if j.Status == "partial" || j.Status == "fail" {
 			var msgs []string
@@ -834,6 +825,10 @@ func (s *Service) processAccount(job *CollectJob, idx int, acc *CollectAccount, 
 					break
 				}
 				if added {
+					if cerr := builder.Checkpoint(); cerr != nil {
+						fatalErr = "保存采集进度失败：" + cerr.Error()
+						break
+					}
 					s.mutate(job, func(j *CollectJob) {
 						a := j.Accounts[idx]
 						a.Folders[fi].Done++
