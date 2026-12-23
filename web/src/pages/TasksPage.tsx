@@ -467,7 +467,7 @@ export default function TasksPage({
                 {!isWin && (
                   <Button
                     size="sm"
-                    variant="success"
+                    variant="softSuccess"
                     disabled={selectedIds.length === 0 || importMut.isPending}
                     onClick={() => setImportTargets(selectedTasks)}
                   >
@@ -639,7 +639,7 @@ export default function TasksPage({
                           {!isWin && (
                             <Button
                               size="sm"
-                              variant="success"
+                              variant="softSuccess"
                               disabled={importMut.isPending}
                               onClick={() => setImportTargets([t])}
                             >
