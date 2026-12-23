@@ -37,9 +37,18 @@ type Server struct {
 	// Delay slows each command response; tests set it to keep jobs running long enough to cancel.
 	Delay time.Duration
 
-	ln    net.Listener
-	mu    sync.Mutex
-	conns map[net.Conn]bool
+	ln        net.Listener
+	mu        sync.Mutex
+	conns     map[net.Conn]bool
+	active    int
+	maxActive int
+}
+
+// MaxConcurrency reports the peak number of simultaneous client connections observed.
+func (s *Server) MaxConcurrency() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.maxActive
 }
 
 func selfSignedCert() (tls.Certificate, error) {
@@ -166,8 +175,15 @@ func (s *Server) handle(conn net.Conn) {
 		_ = conn.Close()
 		s.mu.Lock()
 		delete(s.conns, conn)
+		s.active--
 		s.mu.Unlock()
 	}()
+	s.mu.Lock()
+	s.active++
+	if s.active > s.maxActive {
+		s.maxActive = s.active
+	}
+	s.mu.Unlock()
 	r := bufio.NewReader(conn)
 	w := bufio.NewWriter(conn)
 	write := func(line string) {

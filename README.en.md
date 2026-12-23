@@ -93,7 +93,7 @@ Foxmail Accounts and Vault Backups list local and backed-up account directories,
 | Import into Foxmail | On macOS, generate accounts under `Profiles/` and restart Foxmail; on Windows download the Windows package or use Ingest into Foxmail |
 | Batch archive | Paste a list of mailboxes with a shared password; per-line passwords, deduplication and per-line skip reasons; mailboxes run one at a time |
 | Mail browsing / search | Browse archived mail in an expandable original folder tree, preview bodies and attachments (images fit the pane width and can be clicked to zoom); real-time full-text search within the current mailbox plus conditional search across all archived mailboxes |
-| Vault collection | Pull a whole mailbox from IMAP into a Foxmail account directory; folder statistics first, then download; per-account and per-folder progress; multi-job concurrency, per-job stop, resume after interruption, per-account or all-account resume and elapsed time |
+| Vault collection | Pull a whole mailbox from IMAP into a Foxmail account directory; folder statistics first, then parallel download over `MAIL_WORKERS` (default 4) connections; per-account and per-folder progress; multi-job concurrency, per-job stop, resume after interruption, per-account or all-account resume and elapsed time |
 | Foxmail accounts / Vault | Scan Foxmail data directories and the vault; archive, restore, rename, delete, reveal and copy command; Windows maintains `FMStorage.list` byte-for-byte |
 | Ingest into Foxmail | Built-in read-only IMAP server (default `127.0.0.1:143`) and automatic batch ingest: macOS copies accounts directly into `Profiles/`; Windows uses the built-in template to create non-SSL local accounts and lets Foxmail receive mail automatically; manual mode lets Foxmail create an IMAP account; the read-only service never modifies the vault |
 | Operation log / Settings | History of collect, archive, restore, delete and rename, with search, time/action filters, detail JSON, XLSX / XLS / CSV / TXT export and clear; configure archive directory, archive roots (auto-scan and register external zips in `catalog.db`), vault directory and Foxmail data directory |
@@ -170,7 +170,7 @@ flowchart TB
 4. Manually cancelling a task packs downloaded messages into `*_已取消.zip`; failures or service stop/restart interruptions keep the work directory for Continue, and interruption never produces a cancelled zip — after restart click Continue and re-enter the password to keep downloading, and the final archive is produced only on completion; continuing a completed task with missing messages first extracts the old zip and re-fetches only missing UIDs.
 5. Vault collection mechanics:
    - Each job runs its accounts one at a time while multiple jobs may run concurrently, and the same mailbox is never executed by two running jobs at once.
-   - Writes into `.collect-<mailbox>.partial`, then renames on success; each written message commits the temporary account database transaction, so interruption keeps committed progress.
+   - Writes into `.collect-<mailbox>.partial`, then renames on success; a single account downloads queued batches over `MAIL_WORKERS` (1–8, default 4) IMAP connections in parallel while Foxmail index writes stay serialized; each written message commits the temporary account database transaction, so interruption keeps committed progress.
    - Job state is saved to `data/collect_jobs.json` (without passwords); after a service restart recent jobs are restored, committed progress is read from `.partial` directories, and unfinished accounts become resumable.
    - After stopping, click Resume on an account card or Resume All on the job to continue in the original job after re-entering the password; no new job is created.
    - After stopping or restoring an interrupted job on startup, the job card shows Delete All and resumable account cards show Delete; confirming removes the job/account record and cleans the matching `.collect-<mailbox>.partial` directory while completed backup accounts stay untouched.
@@ -185,7 +185,7 @@ flowchart TB
 
 | Parameter | Value |
 | --- | --- |
-| Connections | `MAIL_WORKERS` 1–8, default 4; on `Too many simultaneous connections` falls back to a single connection |
+| Connections | `MAIL_WORKERS` 1–8, default 4, shared by archive tasks and vault collection; on `Too many simultaneous connections` falls back to a single connection |
 | Batch planning | At most 8 MB / 200 messages per batch (vault collection: 8 MB / 25 messages) |
 | Retry and backoff | Single message retried up to 5 times, batch 3 times, reconnect up to 3 times with 1–8 s delays |
 | Circuit breaker | 30 consecutive failed messages on a worker stops the task and suggests continuing |

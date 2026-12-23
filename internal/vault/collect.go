@@ -680,6 +680,21 @@ func (s *Service) processAccount(job *CollectJob, idx int, acc *CollectAccount, 
 		return derr
 	}
 
+	updateFoldersDone := func() {
+		s.mutate(job, func(j *CollectJob) {
+			a := j.Accounts[idx]
+			done := 0
+			for _, f := range a.Folders {
+				if f.Total > 0 && f.Done >= f.Total {
+					done++
+				}
+			}
+			a.FoldersDone = done
+		})
+	}
+
+	var plans []collectFolderPlan
+	var batches []*collectBatchJob
 	for fi, folder := range folders {
 		if job.isCancelled() {
 			break
@@ -752,121 +767,26 @@ func (s *Service) processAccount(job *CollectJob, idx int, acc *CollectAccount, 
 			a.Bytes += skippedBytes
 		})
 		pending := uids[existing:]
+		planIdx := len(plans)
 		for _, batch := range planBatches(pending, sizes) {
-			if job.isCancelled() || fatalErr != "" {
-				break
-			}
-			var got map[uint32][]byte
-			var ferr error
-			for attempt := 0; attempt < 4; attempt++ {
-				got, ferr = conn.UidFetchRaw(batch)
-				if ferr == nil {
-					break
-				}
-				if job.isCancelled() {
-					break
-				}
-				if imapclient.IsNetError(ferr) {
-					if rerr := reconnect(); rerr != nil {
-						ferr = rerr
-						break
-					}
-					_, _ = conn.Select(folder.Raw, true)
-				} else {
-					break
-				}
-				time.Sleep(time.Duration(attempt+1) * time.Second)
-			}
-			if ferr != nil && len(got) == 0 {
-				if job.isCancelled() {
-					break
-				}
-				fatalErr = "下载 " + folder.Display + " 失败：" + ferr.Error()
-				break
-			}
-			for _, uid := range batch {
-				if job.isCancelled() {
-					break
-				}
-				rawBytes := got[uid]
-				if rawBytes == nil {
-					// Retry this single message a few times before counting it as failed.
-					var serr error
-					for attempt := 0; attempt < 4; attempt++ {
-						if imapclient.IsNetError(serr) && attempt > 0 {
-							if rerr := reconnect(); rerr == nil {
-								_, _ = conn.Select(folder.Raw, true)
-							}
-						}
-						got1, e := conn.UidFetchRaw([]uint32{uid})
-						if e == nil && got1[uid] != nil {
-							rawBytes = got1[uid]
-							serr = nil
-							break
-						}
-						if e != nil {
-							serr = e
-						} else {
-							serr = errors.New("服务器未返回该邮件内容")
-						}
-						if job.isCancelled() {
-							break
-						}
-						time.Sleep(time.Duration(attempt+1) * 2 * time.Second)
-					}
-					if rawBytes == nil {
-						s.mutate(job, func(j *CollectJob) { j.Accounts[idx].Failed++ })
-						continue
-					}
-				}
-				added, aerr := builder.AddMail(folder.Display, rawBytes)
-				if aerr != nil {
-					fatalErr = "写入索引失败：" + aerr.Error()
-					break
-				}
-				if added {
-					if cerr := builder.Checkpoint(); cerr != nil {
-						fatalErr = "保存采集进度失败：" + cerr.Error()
-						break
-					}
-					s.mutate(job, func(j *CollectJob) {
-						a := j.Accounts[idx]
-						a.Folders[fi].Done++
-						a.Folders[fi].SizeDone += int64(len(rawBytes))
-						a.Mails++
-						a.Bytes += int64(len(rawBytes))
-					})
-				}
-			}
-			if fatalErr != "" {
-				break
-			}
-			// Update finished-folder counter.
-			s.mutate(job, func(j *CollectJob) {
-				a := j.Accounts[idx]
-				done := 0
-				for _, f := range a.Folders {
-					if f.Total > 0 && f.Done >= f.Total {
-						done++
-					}
-				}
-				a.FoldersDone = done
-			})
+			batches = append(batches, &collectBatchJob{FolderIdx: planIdx, UIDs: batch})
 		}
-		if fatalErr != "" {
-			break
-		}
-		s.mutate(job, func(j *CollectJob) {
-			a := j.Accounts[idx]
-			done := 0
-			for _, f := range a.Folders {
-				if f.Total >= 0 && f.Done >= f.Total {
-					done++
-				}
-			}
-			a.FoldersDone = done
+		plans = append(plans, collectFolderPlan{
+			Folder: folder, AccountIndex: fi, UIDs: uids, Sizes: sizes, SizeTotal: sizeTotal,
+			Existing: existing, SkippedBytes: skippedBytes,
 		})
 	}
+	if fatalErr == "" && !job.isCancelled() {
+		if conn != nil {
+			conn.Close()
+			conn = nil
+		}
+		if len(batches) > 0 {
+			queue := &collectBatchQueue{items: batches}
+			fatalErr = s.runCollectDownloads(job, idx, acc, plans, queue, builder, host, port, password, updateFoldersDone)
+		}
+	}
+	updateFoldersDone()
 
 	cancelled := job.isCancelled()
 	written, boxCount, cerr := closeBuilder()

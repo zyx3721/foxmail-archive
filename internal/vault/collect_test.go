@@ -685,6 +685,39 @@ func TestDeleteCollectAccountAndBusyGuard(t *testing.T) {
 	}
 }
 
+func TestCollectParallelWorkers(t *testing.T) {
+	var mails []imapstub.Mail
+	for i := 1; i <= 60; i++ {
+		raw := []byte(fmt.Sprintf("From: A <a@b.com>\r\nTo: c@d.com\r\nSubject: parallel %d\r\nDate: Mon, 21 Dec 2026 10:30:00 +0800\r\nMessage-ID: <p%d@x>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nbody %d\r\n", i, i, i))
+		mails = append(mails, imapstub.Mail{
+			UID: uint32(i), Raw: raw,
+			Date: time.Date(2026, 12, 21, 10, 30, 0, 0, time.FixedZone("CST", 8*3600)),
+		})
+	}
+	stub, err := imapstub.Start("zhangsan@example.com", "pw", []imapstub.Folder{{Name: "INBOX", Mails: mails}})
+	if err != nil {
+		t.Fatalf("stub: %v", err)
+	}
+	defer stub.Close()
+	stub.Delay = 40 * time.Millisecond
+	imapclient.TLSConfigHook = func() *tls.Config { return &tls.Config{InsecureSkipVerify: true} }
+	defer func() { imapclient.TLSConfigHook = nil }()
+	t.Setenv("MAIL_WORKERS", "4")
+
+	svc, _ := newCollectTestService(t)
+	started, err := svc.StartCollect([]string{"zhangsan@example.com"}, "pw", "127.0.0.1", stub.Port(), false)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	done := waitCollectJob(t, svc, started.ID)
+	if done.Status != "success" || len(done.Accounts) != 1 || done.Accounts[0].Mails != 60 {
+		t.Fatalf("parallel collect result: %+v", done)
+	}
+	if max := stub.MaxConcurrency(); max < 2 {
+		t.Fatalf("expected parallel IMAP connections, max concurrency = %d", max)
+	}
+}
+
 func TestTrimRecentJobsKeepsRunning(t *testing.T) {
 	svc := &Service{}
 	running := &CollectJob{ID: "running", Status: "running"}
