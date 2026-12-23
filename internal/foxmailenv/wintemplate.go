@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf16"
 )
 
 //go:embed wintemplate/account.cfg wintemplate/account.htb wintemplate/account.rec0.gz
@@ -143,6 +144,38 @@ func patchWinTemplatePort(rec []byte, port int) error {
 	return nil
 }
 
+func patchWinAccountCfgDisplay(cfg []byte, display string) ([]byte, error) {
+	display = strings.TrimSpace(display)
+	if display == "" {
+		return nil, errors.New("账号显示名不能为空")
+	}
+	if len(cfg) < 512 || string(cfg[:4]) != "FXIS" {
+		return nil, errors.New("内置模板 Account.cfg 格式异常")
+	}
+	const (
+		slotStart = 256
+		strOffset = 19
+		maxChars  = (256 - strOffset) / 2
+	)
+	units := utf16.Encode([]rune(display))
+	if len(units) == 0 || len(units) > maxChars {
+		return nil, fmt.Errorf("账号显示名过长：%s", display)
+	}
+	curLen := int(binary.LittleEndian.Uint16(cfg[slotStart+17 : slotStart+19]))
+	if curLen <= 0 || curLen > maxChars {
+		return nil, errors.New("内置模板 Account.cfg 显示名字段异常")
+	}
+	out := append([]byte(nil), cfg...)
+	binary.LittleEndian.PutUint16(out[slotStart+17:slotStart+19], uint16(len(units)))
+	for i := slotStart + strOffset; i < slotStart+256; i++ {
+		out[i] = 0
+	}
+	for i, u := range units {
+		binary.LittleEndian.PutUint16(out[slotStart+strOffset+i*2:], u)
+	}
+	return out, nil
+}
+
 func buildWinTemplateFiles(accountName string, port int) (loginEmail string, cfg, htb, rec []byte, err error) {
 	accountName, err = SafeAccountName(accountName)
 	if err != nil {
@@ -169,7 +202,7 @@ func buildWinTemplateFiles(accountName string, port int) (loginEmail string, cfg
 	if err != nil {
 		return "", nil, nil, nil, err
 	}
-	cfg, err = replaceFixedLen(cfg, utf16LEASCII(winTemplateLocal), utf16LEASCII(aliasLocal), 1)
+	cfg, err = patchWinAccountCfgDisplay(cfg, accountName)
 	if err != nil {
 		return "", nil, nil, nil, err
 	}
@@ -257,4 +290,37 @@ func CreateWindowsImapAccount(root, accountName string, port int) (CreatedImapAc
 	}
 	cleanup = false
 	return res, nil
+}
+
+// UpdateWindowsAccountDisplay updates the Foxmail account tree display name for an existing generated account.
+// The internal Account.rec0 login email remains the fixed-length alias; only Account.cfg display text changes.
+func UpdateWindowsAccountDisplay(root, accountName string) error {
+	if !IsWindows {
+		return errors.New("仅 Windows 支持更新 Foxmail 账号显示名")
+	}
+	accountName, err := SafeAccountName(accountName)
+	if err != nil {
+		return err
+	}
+	root = strings.TrimSpace(root)
+	if root == "" {
+		return errors.New("还没有探测到 Foxmail 数据目录，请先在「设置」中手动填写 Foxmail 数据目录")
+	}
+	loginEmail := WindowsImapLoginEmail(accountName)
+	cfgPath := filepath.Join(root, AccountsDirName(), loginEmail, "Accounts", "Account.cfg")
+	cfg, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return fmt.Errorf("读取 Foxmail 账号显示名失败：%w", err)
+	}
+	patched, err := patchWinAccountCfgDisplay(cfg, accountName)
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(cfg, patched) {
+		return nil
+	}
+	if err := os.WriteFile(cfgPath, patched, 0o644); err != nil {
+		return fmt.Errorf("更新 Foxmail 账号显示名失败：%w", err)
+	}
+	return nil
 }

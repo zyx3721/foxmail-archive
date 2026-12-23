@@ -178,7 +178,7 @@ flowchart TB
 6. Foxmail for Mac 账号目录由 `foxmailprofile` 生成：`messages.db` 表结构优先读取本机模板库，否则使用内置表结构；邮件按 `Mail/(mailid>>5 &31)/(mailid &31)/<mailid>.mail` 落盘。
 7. 「灌入 Foxmail」支持勾选/全选账号自动批量灌入：
    - macOS：直接复制备份目录到 Foxmail `Profiles/` 并重启 Foxmail。
-   - Windows：使用内置模板在 `Storage/` 生成非 SSL 本地 IMAP 账号外壳（固定别名）并登记 `FMStorage.list`，再启动只读 IMAP 服务让 Foxmail 自动收取。
+   - Windows：使用内置模板在 `Storage/` 生成非 SSL 本地 IMAP 账号外壳（Foxmail 显示原始邮箱名，内部登录使用透明固定别名）并登记 `FMStorage.list`，再启动只读 IMAP 服务让 Foxmail 自动收取。
    - 手动模式：仍可启动只读 IMAP 服务，`imapserver` 按备份目录名或别名读取 `messages.db` 与 `Mail/`，不回写任何文件。
 8. Windows 上的存档/还原会自动退出 Foxmail，并按字节在 `FMStorage.list` 中登记或摘除账号；macOS 上按目录内是否存在 `messages.db` 识别账号。
 
@@ -355,7 +355,7 @@ Win7 能使用的最后主流浏览器是 Chrome 109、Edge 109 与 Firefox 115 
 
 - 确认 Foxmail 账号填写的是接收服务器 `127.0.0.1`、页面显示的端口、**不勾 SSL**、账号为“可以灌进去的账号”表中的目录名、密码为页面显示的口令。
 - 若 Foxmail 提示「腾讯企业邮帐号不支持非SSL登录」或无法取消 SSL：手动新建时把「邮件帐号」改为占位地址（如 `wanhoujun@local.test`）后按上表填写，只读服务会按 `@` 前名称回退匹配备份目录；也可使用「自动批量灌入」。
-- Windows 自动批量灌入仅支持默认本机口令 `foxmail`，Foxmail 中账号显示为固定别名，页面卡片会显示登录名与备份账号对应关系。
+- Windows 自动批量灌入仅支持默认本机口令 `foxmail`，Foxmail 中账号显示为原始邮箱名；内部登录别名仅用于本机只读服务匹配备份目录，不在界面与日志中展示。
 - 灌入生成的是新收取的邮件，不会合并到 Foxmail 中已有的同名账号；建议账号名使用页面列出的目录名。
 - 若 143 端口被占用，可在页面改成 1143 后重启服务，并在 Foxmail 中同步修改端口。
 

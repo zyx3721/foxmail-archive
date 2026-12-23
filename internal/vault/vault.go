@@ -18,6 +18,7 @@ import (
 
 	"foxmail-archive/internal/config"
 	"foxmail-archive/internal/foxmailenv"
+	"foxmail-archive/internal/imapclient"
 	"foxmail-archive/internal/logx"
 )
 
@@ -257,7 +258,7 @@ func countMails(accountDir string) (mails *int, boxes *int, stats []FolderStat) 
 		return nil, nil, nil
 	}
 	defer db.Close()
-	rows, err := db.Query(`SELECT b.title, COALESCE(c.cnt,0) FROM boxes b
+	rows, err := db.Query(`SELECT COALESCE(b.title,''), COALESCE(b.serverpath,''), COALESCE(c.cnt,0) FROM boxes b
 		LEFT JOIN (SELECT mail_folderid, COUNT(*) AS cnt FROM mail_box_info GROUP BY mail_folderid) c
 		ON c.mail_folderid = b.id ORDER BY b.serial, b.rowid`)
 	if err != nil {
@@ -267,16 +268,13 @@ func countMails(accountDir string) (mails *int, boxes *int, stats []FolderStat) 
 	total := 0
 	seen := map[string]int{}
 	for rows.Next() {
-		var title sql.NullString
+		var title, serverPath string
 		var cnt int
-		if rows.Scan(&title, &cnt) != nil {
+		if rows.Scan(&title, &serverPath, &cnt) != nil {
 			continue
 		}
 		total += cnt
-		name := strings.TrimSpace(title.String)
-		if name == "" {
-			name = "未命名"
-		}
+		name := imapclient.FolderDisplayName(serverPath, title)
 		if _, ok := seen[name]; ok {
 			name = fmt.Sprintf("%s(#%d)", name, len(stats)+1)
 		}

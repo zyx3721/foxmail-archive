@@ -61,11 +61,13 @@ export function Card({
   extra,
   children,
   className,
+  bodyClassName,
 }: {
   title?: React.ReactNode;
   extra?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
+  bodyClassName?: string;
 }) {
   return (
     <section
@@ -80,8 +82,36 @@ export function Card({
           {extra}
         </div>
       )}
-      <div className="p-4">{children}</div>
+      <div className={cn('p-4', bodyClassName)}>{children}</div>
     </section>
+  );
+}
+
+export function FolderChips({
+  items,
+  className,
+  center,
+}: {
+  items: { name: string; mails: number }[];
+  className?: string;
+  center?: boolean;
+}) {
+  return (
+    <div className={cn('flex flex-wrap gap-1.5', center && 'justify-center', className)}>
+      {items.map((f, i) => (
+        <span
+          key={`${f.name}-${i}`}
+          className={
+            'rounded-full border px-2 py-0.5 text-[11px] ' +
+            (f.mails > 0
+              ? 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300'
+              : 'border-slate-200 bg-slate-50 text-fg-muted dark:border-slate-700 dark:bg-slate-800')
+          }
+        >
+          {f.name} {f.mails}
+        </span>
+      ))}
+    </div>
   );
 }
 

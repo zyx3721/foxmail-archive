@@ -8,6 +8,7 @@ import {
   Confirm,
   Empty,
   Field,
+  FolderChips,
   Icon,
   Input,
   Modal,
@@ -15,7 +16,7 @@ import {
   useToast,
 } from '../ui';
 
-function FolderChips({ a }: { a: AccountInfo }) {
+function FolderStatsChips({ a }: { a: AccountInfo }) {
   if (!a.folder_stats || a.folder_stats.length === 0) {
     return (
       <span className="text-xs text-fg-muted">
@@ -23,23 +24,7 @@ function FolderChips({ a }: { a: AccountInfo }) {
       </span>
     );
   }
-  return (
-    <div className="flex flex-wrap justify-center gap-1.5">
-      {a.folder_stats.map((f, i) => (
-        <span
-          key={i}
-          className={
-            'rounded-full border px-2 py-0.5 text-[11px] ' +
-            (f.mails > 0
-              ? 'border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
-              : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-fg-muted')
-          }
-        >
-          {f.name} {f.mails}
-        </span>
-      ))}
-    </div>
-  );
+  return <FolderChips items={a.folder_stats} center />;
 }
 
 const opBtn =
@@ -111,7 +96,9 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
   const backups = state.backups || [];
   const allChecked = backups.length > 0 && backups.every(a => selected.has(a.dir));
   const deleteTarget =
-    deleteNames && deleteNames.length === 1 ? backups.find(a => a.dir === deleteNames[0]) : undefined;
+    deleteNames && deleteNames.length === 1
+      ? backups.find(a => a.dir === deleteNames[0])
+      : undefined;
   const deleteExpected = (deleteTarget?.mailbox || deleteTarget?.dir || '').trim();
   const deleteConfirmed =
     !!deleteTarget &&
@@ -401,7 +388,7 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
                                 {a.folder_stats.reduce((sum, f) => sum + f.mails, 0)} 封
                               </div>
                             )}
-                            <FolderChips a={a} />
+                            <FolderStatsChips a={a} />
                           </td>
                         </tr>
                       )}

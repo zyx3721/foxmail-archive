@@ -184,6 +184,7 @@ func (s *Service) BatchIngestWindows(accounts []string, port int) (*IngestReport
 		name string
 	}
 	var pending []pendingItem
+	var repairs []pendingItem
 	for i, name := range names {
 		loginEmail := foxmailenv.WindowsImapLoginEmail(name)
 		item := IngestItem{Name: name, LoginEmail: loginEmail}
@@ -199,6 +200,9 @@ func (s *Service) BatchIngestWindows(accounts []string, port int) (*IngestReport
 			item.Status = "skipped"
 			item.Message = "Foxmail 中已存在同名账号目录"
 			report.Items[i] = item
+			if _, err := os.Stat(filepath.Join(target, "Accounts", "Account.cfg")); err == nil {
+				repairs = append(repairs, pendingItem{idx: i, name: name})
+			}
 			continue
 		}
 		if registered[strings.ToLower(loginEmail)] {
@@ -210,9 +214,17 @@ func (s *Service) BatchIngestWindows(accounts []string, port int) (*IngestReport
 		report.Items[i] = item
 		pending = append(pending, pendingItem{idx: i, name: name})
 	}
-	if len(pending) > 0 {
+	if len(pending) > 0 || len(repairs) > 0 {
 		if err := foxmailenv.EnsureStopped(); err != nil {
 			return nil, fmt.Errorf("退出 Foxmail 失败：%w", err)
+		}
+		for _, p := range repairs {
+			item := &report.Items[p.idx]
+			if err := foxmailenv.UpdateWindowsAccountDisplay(root, p.name); err != nil {
+				item.Message = "Foxmail 中已存在同名账号目录；更新显示名失败：" + err.Error()
+			} else {
+				item.Message = "Foxmail 中已存在同名账号目录（已同步原始邮箱显示名）"
+			}
 		}
 		for _, p := range pending {
 			created, err := foxmailenv.CreateWindowsImapAccount(root, p.name, port)

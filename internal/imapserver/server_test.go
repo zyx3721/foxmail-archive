@@ -109,6 +109,10 @@ func TestReadOnlyImapFlow(t *testing.T) {
 	if !strings.Contains(out, "* 1 EXISTS") {
 		t.Fatalf("SELECT output: %s", out)
 	}
+	out = send("a4b", `SELECT "INBOX"`)
+	if !strings.Contains(out, "* 1 EXISTS") {
+		t.Fatalf("repeated SELECT output: %s", out)
+	}
 	out = send("a5", `UID SEARCH ALL`)
 	if !strings.Contains(out, "* SEARCH 1") {
 		t.Fatalf("SEARCH output: %s", out)
@@ -132,6 +136,19 @@ func TestReadOnlyImapFlow(t *testing.T) {
 	st := svc.State()
 	if logins, _ := st["stats"].(Stats); logins.Logins < 1 {
 		t.Fatalf("stats not updated: %+v", st["stats"])
+	}
+	accounts, _ := st["accounts"].([]accountView)
+	if len(accounts) != 1 || len(accounts[0].FolderList) == 0 || accounts[0].FolderList[0].Name != "收件箱" {
+		t.Fatalf("folder labels should be localized: %+v", st["accounts"])
+	}
+	selectLogs := 0
+	for _, line := range svc.LogLines(0) {
+		if strings.Contains(line, "选中 收件箱") {
+			selectLogs++
+		}
+	}
+	if selectLogs != 1 {
+		t.Fatalf("repeated SELECT should log once, got %d: %v", selectLogs, svc.LogLines(0))
 	}
 }
 

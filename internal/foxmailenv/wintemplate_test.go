@@ -86,6 +86,9 @@ func TestWinTemplateSanitizedAndBuild(t *testing.T) {
 	if bytes.Contains(cfg, utf16LEASCII(winTemplateLocal)) {
 		t.Fatal("placeholder remains in generated Account.cfg")
 	}
+	if !bytes.Contains(cfg, utf16LEASCII("wanhoujun@sunline.cn")) {
+		t.Fatal("generated Account.cfg should display the original email name")
+	}
 	if checkIncomingPorts(t, built, 1143) == 0 {
 		t.Fatal("port not patched")
 	}
@@ -129,6 +132,16 @@ func TestCreateWindowsImapAccount(t *testing.T) {
 	checkIncomingPorts(t, rec, 1143)
 	if !ListRegistered(root)[strings.ToLower(created.LoginEmail)] {
 		t.Fatal("new account was not registered in FMStorage.list")
+	}
+	cfg, err := os.ReadFile(filepath.Join(created.Dir, "Accounts", "Account.cfg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(cfg, utf16LEASCII("wanhoujun@sunline.cn")) {
+		t.Fatal("generated Account.cfg should display the original email name")
+	}
+	if err := UpdateWindowsAccountDisplay(root, "wanhoujun@sunline.cn"); err != nil {
+		t.Fatalf("update display: %v", err)
 	}
 	if _, err := CreateWindowsImapAccount(root, "wanhoujun@sunline.cn", 1143); !errors.Is(err, ErrFoxmailAccountExists) {
 		t.Fatalf("second create should return ErrFoxmailAccountExists, got %v", err)

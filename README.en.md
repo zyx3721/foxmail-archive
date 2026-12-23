@@ -178,7 +178,7 @@ flowchart TB
 6. Foxmail for Mac account directories are produced by `foxmailprofile`: schema comes from a local template profile when available, otherwise the built-in schema; messages are stored at `Mail/(mailid>>5 &31)/(mailid &31)/<mailid>.mail`.
 7. Ingest into Foxmail supports selecting/selecting all accounts for automatic batch ingest:
    - macOS: copy backup directories directly into Foxmail `Profiles/` and restart Foxmail.
-   - Windows: create non-SSL local IMAP account shells (fixed aliases) from the embedded template under `Storage/`, register them in `FMStorage.list`, start the read-only IMAP service and let Foxmail receive mail automatically.
+   - Windows: create non-SSL local IMAP account shells from the embedded template under `Storage/` (shown as the original email in Foxmail, with a transparent fixed login alias), register them in `FMStorage.list`, start the read-only IMAP service and let Foxmail receive mail automatically.
    - Manual mode: still starts the read-only IMAP service; `imapserver` reads `messages.db` and `Mail/` by backup directory name or alias and never writes files.
 8. Archive/restore on Windows quits Foxmail when needed and registers or removes accounts in `FMStorage.list` byte-for-byte; macOS identifies accounts by the presence of `messages.db`.
 
@@ -355,7 +355,7 @@ The last mainstream browsers for Windows 7 are Chrome 109, Edge 109 and Firefox 
 
 - Verify the IMAP account settings: server `127.0.0.1`, the port shown in the page, **SSL unchecked**, account name equal to a directory listed under "accounts available for ingest", password equal to the displayed password.
 - If Foxmail reports that Tencent Enterprise Mail accounts cannot use non-SSL login and SSL cannot be unchecked: when adding the account manually, use a placeholder address such as `wanhoujun@local.test` for the email account; the read-only service falls back to matching by the local part before `@`. Alternatively use automatic batch ingest.
-- Windows automatic batch ingest requires the default local password `foxmail`; Foxmail shows a fixed alias for generated accounts, and the account card displays the mapping to the backup account.
+- Windows automatic batch ingest requires the default local password `foxmail`; Foxmail shows the original email address for generated accounts, while the internal login alias is only used by the local read-only service and is not shown in the UI or logs.
 - Ingested mail arrives as a new account; it does not merge into an existing account with the same name in Foxmail. Prefer the listed directory names.
 - If port 143 is taken, change it to e.g. 1143 in the page, restart the service and update the port in Foxmail.
 

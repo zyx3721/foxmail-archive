@@ -23,6 +23,7 @@ import (
 
 	"foxmail-archive/internal/buildinfo"
 	"foxmail-archive/internal/foxmailenv"
+	"foxmail-archive/internal/imapclient"
 	"foxmail-archive/internal/imaputf7"
 	"foxmail-archive/internal/mailparse"
 )
@@ -42,6 +43,7 @@ var junkTitles = map[string]bool{"junk": true, "junk e-mail": true, "junk email"
 type Folder struct {
 	BoxID int64
 	Name  string
+	Label string
 	Type  int
 }
 
@@ -129,18 +131,19 @@ func (p *Profile) Folders() []Folder {
 		return p.folders
 	}
 	type row struct {
-		id, pid int64
-		title   string
-		typ     int
-		serial  int
+		id, pid    int64
+		title      string
+		serverPath string
+		typ        int
+		serial     int
 	}
 	var rows []row
 	if db, err := p.openDB(); err == nil {
-		r, err := db.Query(`SELECT id, COALESCE(title,''), COALESCE(parentid,0), COALESCE(type,0), COALESCE(serial,0) FROM boxes`)
+		r, err := db.Query(`SELECT id, COALESCE(title,''), COALESCE(parentid,0), COALESCE(type,0), COALESCE(serial,0), COALESCE(serverpath,'') FROM boxes`)
 		if err == nil {
 			for r.Next() {
 				var x row
-				if r.Scan(&x.id, &x.title, &x.pid, &x.typ, &x.serial) == nil {
+				if r.Scan(&x.id, &x.title, &x.pid, &x.typ, &x.serial, &x.serverPath) == nil {
 					rows = append(rows, x)
 				}
 			}
@@ -191,7 +194,14 @@ func (p *Profile) Folders() []Folder {
 				continue
 			}
 			seen[strings.ToLower(full)] = true
-			out = append(out, Folder{BoxID: x.id, Name: full, Type: x.typ})
+			rawPath := x.serverPath
+			if strings.TrimSpace(rawPath) == "" {
+				if sys, ok := specialTypes[x.typ]; ok {
+					rawPath = sys
+				}
+			}
+			label := imapclient.FolderDisplayName(rawPath, x.title)
+			out = append(out, Folder{BoxID: x.id, Name: full, Label: label, Type: x.typ})
 			walk(x.id, full, depth+1)
 		}
 	}
@@ -334,7 +344,6 @@ type Stats struct {
 type accountView struct {
 	Name       string `json:"name"`
 	Path       string `json:"path"`
-	LoginName  string `json:"login_name,omitempty"`
 	Folders    int    `json:"folders"`
 	Mails      int    `json:"mails"`
 	FolderList []struct {
@@ -573,17 +582,18 @@ func (s *Service) State() map[string]any {
 		folders := p.Folders()
 		total := 0
 		av := accountView{Name: p.Name, Path: p.Path, Folders: len(folders)}
-		if foxmailenv.IsWindows {
-			av.LoginName = foxmailenv.WindowsImapLoginEmail(p.Name)
-		}
 		for _, f := range folders {
 			cnt := len(p.Mails(f.BoxID))
 			total += cnt
 			if len(av.FolderList) < 40 {
+				label := f.Label
+				if label == "" {
+					label = f.Name
+				}
 				av.FolderList = append(av.FolderList, struct {
 					Name  string `json:"name"`
 					Mails int    `json:"mails"`
-				}{Name: f.Name, Mails: cnt})
+				}{Name: label, Mails: cnt})
 			}
 		}
 		av.Mails = total
@@ -631,6 +641,8 @@ type connState struct {
 	msgs     []*Mail
 	readOnly bool
 	closed   bool
+	// lastSelectKey suppresses duplicate SELECT logs for the same folder on one connection.
+	lastSelectKey string
 }
 
 func (c *connState) write(s string) error {
@@ -763,6 +775,7 @@ func (c *connState) dispatch(tag, cmd string, args []token) {
 	case "CLOSE", "UNSELECT":
 		c.mailbox = nil
 		c.msgs = nil
+		c.lastSelectKey = ""
 		_ = c.writeln(tag + " OK " + cmd + " completed")
 	case "CHECK", "EXPUNGE":
 		_ = c.writeln(tag + " OK " + cmd + " completed")
@@ -1057,7 +1070,15 @@ func (c *connState) cmdSelect(tag string, args []token, examine bool) {
 		cmdName = "EXAMINE"
 	}
 	_ = c.writeln(tag + " OK [" + mode + "] " + cmdName + " completed")
-	c.svc.log(fmt.Sprintf("选中 %s（%d 封）", folder.Name, len(msgs)), c.peer)
+	logKey := folder.Name + "\x00" + strconv.Itoa(len(msgs))
+	if c.lastSelectKey != logKey {
+		label := folder.Label
+		if label == "" {
+			label = folder.Name
+		}
+		c.svc.log(fmt.Sprintf("选中 %s（%d 封）", label, len(msgs)), c.peer)
+		c.lastSelectKey = logKey
+	}
 }
 
 func (c *connState) cmdIdle(tag string) {

@@ -1,7 +1,7 @@
 import { Fragment, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AccountInfo, api, VaultState } from '../api';
-import { Badge, Button, Card, Confirm, Empty, Icon, Tooltip, useToast } from '../ui';
+import { Badge, Button, Card, Confirm, Empty, FolderChips, Icon, Tooltip, useToast } from '../ui';
 
 function AccountFolderChips({ a }: { a: AccountInfo }) {
   if (!a.folder_stats || a.folder_stats.length === 0) {
@@ -11,23 +11,7 @@ function AccountFolderChips({ a }: { a: AccountInfo }) {
       </span>
     );
   }
-  return (
-    <div className="flex flex-wrap justify-center gap-1.5">
-      {a.folder_stats.map((f, i) => (
-        <span
-          key={i}
-          className={
-            'rounded-full border px-2 py-0.5 text-[11px] ' +
-            (f.mails > 0
-              ? 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300'
-              : 'border-slate-200 bg-slate-50 text-fg-muted dark:border-slate-700 dark:bg-slate-800')
-          }
-        >
-          {f.name} {f.mails}
-        </span>
-      ))}
-    </div>
-  );
+  return <FolderChips items={a.folder_stats} center />;
 }
 
 const opBtn =

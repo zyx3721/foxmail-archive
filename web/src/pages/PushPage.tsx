@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, fmtSize, PushState, VaultState } from '../api';
-import { Badge, Button, Card, Empty, Field, Input, useToast } from '../ui';
+import { Badge, Button, Card, Empty, Field, FolderChips, Input, useToast } from '../ui';
 
 interface IngestItem {
   name: string;
@@ -313,12 +313,13 @@ export default function PushPage() {
               </Button>
             </div>
           }
+          bodyClassName="pb-8"
         >
           <div className="mb-3 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 px-3 py-2 text-xs leading-relaxed text-fg-muted">
             {!vault
               ? '正在检测平台…'
               : isWin
-                ? 'Windows：自动批量灌入会使用程序内置模板在 Foxmail 创建本地 IMAP 账号，并启动本机只读服务让 Foxmail 自动收取；账号在 Foxmail 中显示为固定别名，实际对应关系见卡片下方。'
+                ? 'Windows：自动批量灌入会使用程序内置模板在 Foxmail 创建本地 IMAP 账号，并启动本机只读服务让 Foxmail 自动收取；账号在 Foxmail 中显示为原始邮箱名。'
                 : 'macOS：自动批量灌入会直接把所选账号目录复制到 Foxmail Profiles 并重新打开 Foxmail，不需要启动只读 IMAP 服务。'}
             {isWin && !winPwdOk && (
               <div className="mt-1 text-red-600 dark:text-red-400">
@@ -360,22 +361,8 @@ export default function PushPage() {
                           </button>
                         </div>
                       </div>
-                      {isWin && a.login_name && (
-                        <div className="mt-1 font-mono text-[11px] text-fg-muted">
-                          Foxmail 登录名：{a.login_name}
-                        </div>
-                      )}
                       {a.folder_list && a.folder_list.length > 0 && (
-                        <div className="mt-1.5 flex flex-wrap gap-1.5">
-                          {a.folder_list.map((f, i) => (
-                            <span
-                              key={i}
-                              className="rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-2 py-0.5 text-[11px] text-fg-muted"
-                            >
-                              {f.name} {f.mails}
-                            </span>
-                          ))}
-                        </div>
+                        <FolderChips items={a.folder_list} className="mt-1.5" />
                       )}
                     </div>
                   </div>
@@ -405,9 +392,6 @@ export default function PushPage() {
                   >
                     <div className="min-w-0">
                       <span className="font-mono text-fg">{it.name}</span>
-                      {it.login_email && it.login_email !== it.name && (
-                        <span className="ml-2 font-mono text-fg-muted">→ {it.login_email}</span>
-                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge
@@ -448,6 +432,7 @@ export default function PushPage() {
               </button>
             </div>
           }
+          bodyClassName="pb-8"
         >
           <pre
             ref={logRef}

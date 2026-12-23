@@ -387,6 +387,20 @@ func LocalizeFolderName(raw, display string) string {
 	return display
 }
 
+// FolderDisplayName returns the localized folder label shared by collection, vault and ingest views.
+func FolderDisplayName(serverPath, title string) string {
+	raw := strings.TrimSpace(serverPath)
+	decoded := strings.TrimSpace(imaputf7.Decode(raw))
+	if decoded == "" {
+		decoded = strings.TrimSpace(title)
+	}
+	display := strings.TrimSpace(LocalizeFolderName(raw, decoded))
+	if display == "" {
+		display = "未命名"
+	}
+	return display
+}
+
 func sortKey(folder string) int {
 	top := strings.SplitN(folder, "/", 2)[0]
 	if n, ok := folderOrder[strings.ToLower(strings.TrimSpace(top))]; ok {
