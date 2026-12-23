@@ -94,8 +94,8 @@
 | 批量归档 | 一次粘贴一批邮箱与统一密码；支持行内单独密码、自动去重、逐行返回跳过原因；多个邮箱串行排队 |
 | 邮件浏览 / 检索 | 按原文件夹树展开浏览归档邮件、预览正文与附件（图片自适应宽度并支持点击放大）；支持当前邮箱实时全文检索与跨全部已归档邮箱条件检索 |
 | 备份库采集 | 直连 IMAP 把整个邮箱抓成 Foxmail 账号目录；先统计文件夹再按 `MAIL_WORKERS`（默认 4）多连接并行下载；显示账号与文件夹进度；支持多任务并发、任务内单独停止、中断后按账号或全部继续采集与耗时显示 |
-| Foxmail 账号 / 备份库 | 扫描 Foxmail 数据目录与备份库目录，支持存档、还原、改名、删除、定位、复制命令；Windows 自动按字节维护 `FMStorage.list` |
-| 灌入 Foxmail | 内置只读 IMAP 服务（默认 `127.0.0.1:143`）与自动批量灌入：macOS 直接复制账号目录到 `Profiles/`，Windows 用内置模板生成非 SSL 本地账号并自动收取；手动模式由 Foxmail 新建 IMAP 账号收信；只读服务不改备份库 |
+| Foxmail 账号 / 备份库 | 扫描 Foxmail 数据目录与备份库目录，支持存档、还原、改名、删除、定位、复制命令；Windows 自动按字节维护 `FMStorage.list`；Windows 下 macOS 格式备份禁止直接还原并引导到灌入 Foxmail |
+| 灌入 Foxmail | 内置只读 IMAP 服务（默认 `127.0.0.1:143`）与自动批量灌入：macOS 直接复制账号目录到 `Profiles/`，Windows 用内置模板生成非 SSL 本地账号并自动收取；已存在账号卡片禁用勾选；结果在页面切换/刷新后保留至服务重启或下次灌入；手动模式由 Foxmail 新建 IMAP 账号收信；只读服务不改备份库 |
 | 操作记录 / 设置 | 记录采集、存档、还原、删除、改名历史，支持搜索、时间/操作筛选、详情 JSON、XLSX / XLS / CSV / TXT 导出与清空；配置归档目录、归档根（自动扫描登记外部 zip 并写入 `catalog.db`）、备份库目录与 Foxmail 数据目录 |
 
 ### 页面
@@ -179,8 +179,9 @@ flowchart TB
 7. 「灌入 Foxmail」支持勾选/全选账号自动批量灌入：
    - macOS：直接复制备份目录到 Foxmail `Profiles/` 并重启 Foxmail。
    - Windows：使用内置模板在 `Storage/<原邮箱>/` 生成非 SSL 本地 IMAP 账号外壳（目录、`FMStorage.list` 与内部邮箱字段均优先使用原邮箱名；超长邮箱内部字段回退透明别名）并登记 `FMStorage.list`，再启动只读 IMAP 服务让 Foxmail 自动收取。
+   - 已存在于 Foxmail 账号目录的账号卡片会显示「该账号已存在」并禁用勾选；批量灌入结果保存在后端进程内存中，切换页面/刷新保留，重启服务后清空，重新灌入会替换。
    - 手动模式：仍可启动只读 IMAP 服务，`imapserver` 按备份目录名或别名读取 `messages.db` 与 `Mail/`，不回写任何文件。
-8. Windows 上的存档/还原会自动退出 Foxmail，并按字节在 `FMStorage.list` 中登记或摘除账号；macOS 上按目录内是否存在 `messages.db` 识别账号。
+8. Windows 上的存档/还原会自动退出 Foxmail，并按字节在 `FMStorage.list` 中登记或摘除账号；macOS 上按目录内是否存在 `messages.db` 识别账号。Windows 下备份库中的 macOS 格式目录（如本工具采集账号）不能直接还原，页面禁用还原并引导到「灌入 Foxmail」。
 
 ### IMAP 容错摘要
 

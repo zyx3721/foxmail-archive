@@ -179,8 +179,9 @@ flowchart TB
 7. Ingest into Foxmail supports selecting/selecting all accounts for automatic batch ingest:
    - macOS: copy backup directories directly into Foxmail `Profiles/` and restart Foxmail.
    - Windows: create non-SSL local IMAP account shells under `Storage/<original email>/` from the embedded template (directory, `FMStorage.list` and internal email fields use the original address when it fits; oversized addresses fall back to a transparent internal alias), register them in `FMStorage.list`, start the read-only IMAP service and let Foxmail receive mail automatically.
+   - Accounts already present in the Foxmail account directory show an “already exists” badge (界面显示「该账号已存在」) and their checkboxes are disabled; the batch ingest result is kept in backend memory across navigation/refresh, cleared on service restart and replaced by the next ingest.
    - Manual mode: still starts the read-only IMAP service; `imapserver` reads `messages.db` and `Mail/` by backup directory name or alias and never writes files.
-8. Archive/restore on Windows quits Foxmail when needed and registers or removes accounts in `FMStorage.list` byte-for-byte; macOS identifies accounts by the presence of `messages.db`.
+8. Archive/restore on Windows quits Foxmail when needed and registers or removes accounts in `FMStorage.list` byte-for-byte; macOS identifies accounts by the presence of `messages.db`. On Windows, macOS-format backups in the vault (such as tool-collected accounts) cannot be restored directly; the UI disables restore and directs users to Ingest into Foxmail.
 
 ### IMAP fault tolerance
 

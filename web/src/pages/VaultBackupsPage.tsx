@@ -94,7 +94,19 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
 
   if (!state) return <Empty text="加载中…" />;
   const backups = state.backups || [];
-  const allChecked = backups.length > 0 && backups.every(a => selected.has(a.dir));
+  const isCrossPlatformBackup = (a: AccountInfo) =>
+    state.is_win ? a.format === 'mac' : a.format === 'windows';
+  const crossPlatformReason = (a: AccountInfo) =>
+    state.is_win
+      ? 'macOS 格式备份，Windows 无法直接还原；请到「灌入 Foxmail」使用本地 IMAP 灌入'
+      : 'Windows 格式备份，macOS 无法直接还原';
+  const restorableBackups = backups.filter(a => !isCrossPlatformBackup(a));
+  const selectedRestorable = Array.from(selected).filter(dir =>
+    backups.some(a => a.dir === dir && !isCrossPlatformBackup(a))
+  );
+  const hasCrossPlatformBackup = backups.some(isCrossPlatformBackup);
+  const allChecked =
+    restorableBackups.length > 0 && restorableBackups.every(a => selected.has(a.dir));
   const deleteTarget =
     deleteNames && deleteNames.length === 1
       ? backups.find(a => a.dir === deleteNames[0])
@@ -106,6 +118,8 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
     deleteConfirm.trim().toLowerCase() === deleteExpected.toLowerCase();
 
   const toggle = (dir: string) => {
+    const target = backups.find(a => a.dir === dir);
+    if (target && isCrossPlatformBackup(target)) return;
     setSelected(prev => {
       const n = new Set(prev);
       if (n.has(dir)) n.delete(dir);
@@ -159,7 +173,7 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
         }
         extra={
           <span className="text-xs text-fg-muted">
-            还原 = 整个账号目录移回 Foxmail，重启即可查看
+            还原 = 原生账号目录移回 Foxmail，重启即可查看
           </span>
         }
       >
@@ -195,15 +209,33 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
           </div>
         )}
 
+        {hasCrossPlatformBackup && (
+          <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-left text-xs leading-relaxed text-amber-800 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200">
+            {state.is_win
+              ? '检测到 macOS 格式的备份目录（如本工具采集账号），Windows 无法直接还原到 Storage；请使用「灌入 Foxmail」通过本机只读服务灌入。'
+              : '检测到 Windows 格式的备份目录，macOS 无法直接还原；请到 Windows 环境处理。'}
+            {state.is_win && (
+              <button
+                type="button"
+                onClick={() => onNavigate('push')}
+                className="ml-2 font-medium underline hover:no-underline"
+              >
+                去灌入 Foxmail
+              </button>
+            )}
+          </div>
+        )}
+
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm text-fg-secondary">
             <label className="flex cursor-pointer items-center gap-2">
               <input
                 type="checkbox"
-                className="h-4 w-4 accent-blue-600"
+                className="h-4 w-4 accent-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
                 checked={allChecked}
+                disabled={restorableBackups.length === 0}
                 onChange={() =>
-                  setSelected(allChecked ? new Set() : new Set(backups.map(a => a.dir)))
+                  setSelected(allChecked ? new Set() : new Set(restorableBackups.map(a => a.dir)))
                 }
               />
               全选
@@ -213,10 +245,10 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
           <div className="flex items-center gap-2">
             <Button
               variant="primary"
-              disabled={selected.size === 0}
-              onClick={() => setRestoreNames(Array.from(selected))}
+              disabled={selectedRestorable.length === 0}
+              onClick={() => setRestoreNames(selectedRestorable)}
             >
-              还原所选到 Foxmail（{selected.size}）
+              还原所选到 Foxmail（{selectedRestorable.length}）
             </Button>
             <Button onClick={() => onNavigate('settings')}>修改备份库目录</Button>
           </div>
@@ -240,10 +272,13 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
                   <th className="w-10 px-2 py-2.5 text-center font-medium">
                     <input
                       type="checkbox"
-                      className="h-4 w-4 accent-blue-600"
+                      className="h-4 w-4 accent-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
                       checked={allChecked}
+                      disabled={restorableBackups.length === 0}
                       onChange={() =>
-                        setSelected(allChecked ? new Set() : new Set(backups.map(a => a.dir)))
+                        setSelected(
+                          allChecked ? new Set() : new Set(restorableBackups.map(a => a.dir))
+                        )
                       }
                       aria-label="全选"
                     />
@@ -260,16 +295,18 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {backups.map(a => {
                   const exp = expanded.has(a.dir);
+                  const cross = isCrossPlatformBackup(a);
                   return (
                     <Fragment key={a.dir}>
                       <tr className="align-middle hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                         <td className="px-2 py-3 text-center align-middle">
                           <input
                             type="checkbox"
-                            className="h-4 w-4 accent-blue-600"
-                            checked={selected.has(a.dir)}
+                            className="h-4 w-4 accent-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
+                            checked={selected.has(a.dir) && !cross}
+                            disabled={cross}
                             onChange={() => toggle(a.dir)}
-                            aria-label={`选择 ${a.dir}`}
+                            aria-label={cross ? `${a.dir} 不能直接还原` : `选择 ${a.dir}`}
                           />
                         </td>
                         <td className="px-3 py-3 text-center align-middle">
@@ -291,6 +328,11 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
                               {a.dir}
                             </span>
                             {a.from_tool && <Badge tone="purple">本工具</Badge>}
+                            {cross && (
+                              <Badge tone="amber">
+                                {state.is_win ? 'macOS 格式' : 'Windows 格式'}
+                              </Badge>
+                            )}
                             {a.in_foxmail && <Badge tone="green">Foxmail 有同名目录</Badge>}
                           </div>
                           <div className="mt-1 w-full">
@@ -320,26 +362,32 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
                         </td>
                         <td className="whitespace-nowrap px-3 py-3 text-center align-middle">
                           <div className="flex items-center justify-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setRestoreNames([a.dir])}
-                              className={
-                                opBtn +
-                                ' border-blue-300 bg-blue-50 text-blue-600 hover:border-blue-400 hover:bg-blue-100 hover:text-blue-700 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300 dark:hover:bg-blue-950/60'
-                              }
-                            >
-                              还原
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => copyCmd(a.path)}
-                              className={
-                                opBtn +
-                                ' border-blue-300 bg-blue-50 text-blue-600 hover:border-blue-400 hover:bg-blue-100 hover:text-blue-700 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300 dark:hover:bg-blue-950/60'
-                              }
-                            >
-                              复制命令
-                            </button>
+                            <Tooltip content={cross ? crossPlatformReason(a) : ''} wide>
+                              <button
+                                type="button"
+                                disabled={cross}
+                                onClick={() => setRestoreNames([a.dir])}
+                                className={
+                                  opBtn +
+                                  ' border-blue-300 bg-blue-50 text-blue-600 hover:border-blue-400 hover:bg-blue-100 hover:text-blue-700 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300 dark:hover:bg-blue-950/60'
+                                }
+                              >
+                                还原
+                              </button>
+                            </Tooltip>
+                            <Tooltip content={cross ? crossPlatformReason(a) : ''} wide>
+                              <button
+                                type="button"
+                                disabled={cross}
+                                onClick={() => copyCmd(a.path)}
+                                className={
+                                  opBtn +
+                                  ' border-blue-300 bg-blue-50 text-blue-600 hover:border-blue-400 hover:bg-blue-100 hover:text-blue-700 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300 dark:hover:bg-blue-950/60'
+                                }
+                              >
+                                复制命令
+                              </button>
+                            </Tooltip>
                             <button
                               type="button"
                               onClick={() => {
@@ -420,6 +468,13 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
             {state.is_win ? '右键任务栏图标 → 退出' : 'Cmd+Q'}
             ），否则它正开着、看不到新目录，也可能锁住数据库。
           </p>
+          {hasCrossPlatformBackup && (
+            <p className="text-amber-600 dark:text-amber-400">
+              {state.is_win
+                ? 'macOS 格式备份在 Windows 下不能直接移动到 Storage，请使用「灌入 Foxmail」。'
+                : 'Windows 格式备份在 macOS 下不能直接移动，请到 Windows 环境处理。'}
+            </p>
+          )}
           {state.is_win && (
             <p>
               Windows 上手工搬的话，还要在{' '}

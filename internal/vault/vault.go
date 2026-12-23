@@ -173,6 +173,7 @@ type AccountInfo struct {
 	FolderStats []FolderStat `json:"folder_stats,omitempty"`
 	Size        int64        `json:"size"`
 	SizeText    string       `json:"size_text"`
+	Format      string       `json:"format,omitempty"`
 	Mtime       string       `json:"mtime"`
 	FromTool    bool         `json:"from_tool"`
 	Registered  *bool        `json:"registered,omitempty"`
@@ -288,6 +289,7 @@ func countMails(accountDir string) (mails *int, boxes *int, stats []FolderStat) 
 // AccountInfoOf inspects one account directory.
 func AccountInfoOf(path, source string) AccountInfo {
 	info := AccountInfo{Path: path, Source: source, Dir: filepath.Base(filepath.Clean(path))}
+	info.Format = foxmailenv.AccountFormat(path)
 	info.Mailbox = info.Dir
 	if kv := readKV(path); len(kv) > 0 {
 		if v := strings.TrimSpace(kv["bind_account"]); v != "" {
@@ -608,11 +610,18 @@ func (s *Service) RestoreAccounts(names []string) ([]map[string]any, error) {
 		if !dirExists(src) {
 			return nil, fmt.Errorf("备份库里没有这个账号目录：%s", name)
 		}
+		info := AccountInfoOf(src, "backup")
+		if foxmailenv.IsWindows && info.Format == foxmailenv.AccountFormatMac {
+			return nil, fmt.Errorf("备份「%s」是 macOS 账号格式，Windows 无法直接还原；请到「灌入 Foxmail」使用本地 IMAP 灌入", name)
+		}
+		if foxmailenv.IsMac && info.Format == foxmailenv.AccountFormatWindows {
+			return nil, fmt.Errorf("备份「%s」是 Windows 账号格式，macOS 无法直接还原", name)
+		}
 		dst := filepath.Join(accountsDir, name)
 		if _, err := os.Stat(dst); err == nil {
 			return nil, fmt.Errorf("Foxmail 里已经有同名账号「%s」。先把它存档（或手动改名）再还原，否则会互相覆盖", name)
 		}
-		todo = append(todo, todoItem{name: name, src: src, dst: dst, info: AccountInfoOf(src, "backup")})
+		todo = append(todo, todoItem{name: name, src: src, dst: dst, info: info})
 	}
 	if err := foxmailenv.EnsureStopped(); err != nil {
 		return nil, err
