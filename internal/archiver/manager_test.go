@@ -168,3 +168,145 @@ func TestProbeAndArchiveEndToEnd(t *testing.T) {
 	}
 	_ = os.Remove(macPkg)
 }
+
+func TestShutdownInterruptKeepsWorkDirAndContinueSucceeds(t *testing.T) {
+	var mails []imapstub.Mail
+	for i := 1; i <= 6; i++ {
+		raw := []byte("From: A <a@b.com>\r\nTo: c@d.com\r\nSubject: mail " + string(rune('0'+i)) + "\r\nDate: Mon, 21 Dec 2026 10:30:00 +0800\r\nMessage-ID: <i" + string(rune('0'+i)) + "@x>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nbody\r\n")
+		mails = append(mails, imapstub.Mail{UID: uint32(i), Raw: raw, Date: time.Date(2026, 12, 21, 10, 30, 0, 0, time.FixedZone("CST", 8*3600))})
+	}
+	stub, err := imapstub.Start("zhangsan@example.com", "pw", []imapstub.Folder{{Name: "INBOX", Mails: mails}})
+	if err != nil {
+		t.Fatalf("stub: %v", err)
+	}
+	defer stub.Close()
+	stub.Delay = 80 * time.Millisecond
+	imapclient.TLSConfigHook = func() *tls.Config { return &tls.Config{InsecureSkipVerify: true} }
+	defer func() { imapclient.TLSConfigHook = nil }()
+
+	base := t.TempDir()
+	cfg := &config.Config{
+		AppDir: base, DataDir: filepath.Join(base, "data"), DBPath: filepath.Join(base, "data", "tasks.db"),
+		SearchDBPath: filepath.Join(base, "data", "mail_search.db"), SettingsPath: filepath.Join(base, "data", "settings.json"),
+		VaultPath: filepath.Join(base, "data", "vault.json"), TmpDir: filepath.Join(base, "tmp"),
+		DefaultArchiveDir: filepath.Join(base, "archive"), LogDir: filepath.Join(base, "data", "logs"),
+		Version: "test", Port: 0, Host: "127.0.0.1",
+	}
+	if err := cfg.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(cfg.DBPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	idx, err := store.OpenSearch(cfg.SearchDBPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idx.Close()
+
+	m := NewManager(cfg, st, idx, nil)
+	task, err := m.CreateTask(CreateRequest{Mailbox: "zhangsan@example.com", Password: "pw", Host: "127.0.0.1", Port: stub.Port()})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	started := false
+	for time.Now().Before(deadline) {
+		m.mu.Lock()
+		_, hasCtrl := m.ctrls[task.ID]
+		m.mu.Unlock()
+		cur, _ := st.GetTask(task.ID)
+		if hasCtrl && cur != nil && cur.Status == store.StatusRunning {
+			started = true
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !started {
+		t.Fatal("task did not start in time")
+	}
+	m.ShutdownWait(3 * time.Second)
+
+	cur, _ := st.GetTask(task.ID)
+	if cur == nil || cur.Status != store.StatusFail || cur.ErrorMsg != store.InterruptedErrorMsg {
+		t.Fatalf("interrupted task: %+v", cur)
+	}
+	if cur.ZipPath != "" {
+		t.Fatalf("interrupted task should not have a zip: %s", cur.ZipPath)
+	}
+	workDir := filepath.Join(cfg.TmpDir, "task-"+task.ID)
+	if _, err := os.Stat(workDir); err != nil {
+		t.Fatalf("work dir should remain for resume: %v", err)
+	}
+	// No cancelled zip should be created while the service stops.
+	_ = filepath.Walk(cfg.DefaultArchiveDir, func(path string, info os.FileInfo, err error) error {
+		if err == nil && info != nil && !info.IsDir() && strings.Contains(info.Name(), "已取消") {
+			t.Fatalf("unexpected cancelled archive: %s", path)
+		}
+		return nil
+	})
+
+	// Simulate a restart: a new manager continues the interrupted task.
+	stub.Delay = 0
+	m2 := NewManager(cfg, st, idx, nil)
+	defer m2.Shutdown()
+	if _, err := m2.RetryTask(task.ID, RetryRequest{Password: "pw"}); err != nil {
+		t.Fatalf("continue: %v", err)
+	}
+	var done *store.Task
+	deadline = time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		cur, _ = st.GetTask(task.ID)
+		if cur != nil && (cur.Status == store.StatusSuccess || cur.Status == store.StatusFail) {
+			done = cur
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if done == nil || done.Status != store.StatusSuccess {
+		t.Fatalf("continued task did not succeed: %+v", done)
+	}
+	if done.ZipPath == "" || strings.Contains(filepath.Base(done.ZipPath), "已取消") || !fileExists(done.ZipPath) {
+		t.Fatalf("final archive should be created only after continue: %+v", done)
+	}
+	if done.DoneCount != 6 || done.MailCount != 6 {
+		t.Fatalf("continued task counts: done=%d total=%d", done.DoneCount, done.MailCount)
+	}
+}
+
+func TestMarkInterruptedFailedIncludesQueuedTasks(t *testing.T) {
+	base := t.TempDir()
+	st, err := store.Open(filepath.Join(base, "tasks.db"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for i, status := range []string{store.StatusWait, store.StatusRunning, store.StatusPaused, store.StatusSuccess} {
+		task := &store.Task{
+			ID: "t" + string(rune('0'+i)), Mailbox: "u" + string(rune('0'+i)) + "@example.com",
+			Status: status, CreateTime: store.NowStr(),
+		}
+		if err := st.CreateTask(task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, err := st.MarkInterruptedFailed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 3 {
+		t.Fatalf("marked %d tasks, want 3", n)
+	}
+	for i := 0; i < 3; i++ {
+		task, _ := st.GetTask("t" + string(rune('0'+i)))
+		if task == nil || task.Status != store.StatusFail || task.ErrorMsg != store.InterruptedErrorMsg {
+			t.Fatalf("task %d: %+v", i, task)
+		}
+	}
+	okTask, _ := st.GetTask("t3")
+	if okTask == nil || okTask.Status != store.StatusSuccess {
+		t.Fatalf("success task should not be changed: %+v", okTask)
+	}
+}

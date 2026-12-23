@@ -481,6 +481,8 @@ export default function TasksPage({
               const isExpanded = expanded.has(t.id);
               const fRows = foldersData[t.id] || [];
               const status = t.status;
+              const interrupted =
+                status === '3' && !!t.error_msg && t.error_msg.includes('任务已中断');
               const active = status === '1';
               const zipReady = (status === '2' || status === '5') && !!t.zip_path;
               const canPick = status === '2' && !!t.zip_path;
@@ -563,15 +565,15 @@ export default function TasksPage({
                           <span className="font-mono text-sm font-semibold text-fg">
                             {t.mailbox}
                           </span>
-                          <Badge tone={statusTone(status)}>
-                            {TASK_STATUS_LABEL[status] || status}
+                          <Badge tone={interrupted ? 'amber' : statusTone(status)}>
+                            {interrupted ? '已中断' : TASK_STATUS_LABEL[status] || status}
                           </Badge>
                           {t.folder_count > 0 && (
                             <Badge tone="blue">{t.folder_count} 个文件夹</Badge>
                           )}
                           {t.mail_count > 0 && <Badge tone="purple">{t.mail_count} 封</Badge>}
                           {t.retry_count > 0 && (
-                            <Badge tone="amber">已重试 {t.retry_count} 次</Badge>
+                            <Badge tone="amber">已继续 {t.retry_count} 次</Badge>
                           )}
                         </div>
                         <div className="mt-1 text-xs text-fg-muted">{timeParts.join(' · ')}</div>
@@ -670,12 +672,12 @@ export default function TasksPage({
                             });
                           }}
                         >
-                          重试
+                          继续
                         </Button>
                       )}
                       {t.retry_count > 0 && (
                         <Button size="sm" onClick={() => setRetryLogTask(t)}>
-                          重试记录
+                          继续记录
                         </Button>
                       )}
                       {['2', '3', '5'].includes(status) && (
@@ -728,11 +730,13 @@ export default function TasksPage({
                         tone={
                           status === '2'
                             ? 'green'
-                            : status === '3'
-                              ? 'red'
-                              : status === '4'
-                                ? 'amber'
-                                : 'blue'
+                            : interrupted
+                              ? 'amber'
+                              : status === '3'
+                                ? 'red'
+                                : status === '4'
+                                  ? 'amber'
+                                  : 'blue'
                         }
                       />
                       {t.current_folder && active && (
@@ -742,7 +746,7 @@ export default function TasksPage({
                         <div
                           className={
                             'mt-2 rounded-md px-2.5 py-1.5 text-xs leading-relaxed ' +
-                            (status === '3'
+                            (status === '3' && !interrupted
                               ? 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'
                               : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300')
                           }
@@ -820,7 +824,7 @@ export default function TasksPage({
 
       <Modal
         open={!!retryTask}
-        title={`重试归档 · ${retryTask?.mailbox || ''}`}
+        title={`继续归档 · ${retryTask?.mailbox || ''}`}
         onClose={() => setRetryTask(null)}
         footer={
           <>
@@ -830,13 +834,13 @@ export default function TasksPage({
               disabled={!retryForm.password || retryMut.isPending}
               onClick={() => retryMut.mutate()}
             >
-              {retryMut.isPending ? '提交中…' : '开始重试'}
+              {retryMut.isPending ? '提交中…' : '开始继续'}
             </Button>
           </>
         }
       >
         <p className="mb-3 text-sm leading-relaxed text-fg-secondary">
-          出于安全考虑，邮箱密码不会保存。重试需要重新输入密码；已下载的邮件会自动跳过，只补抓没下到的部分。
+          出于安全考虑，邮箱密码不会保存。继续归档需要重新输入密码；已下载的邮件会自动跳过，只补抓没下到的部分，完成后才会生成归档包。
         </p>
         <div className="space-y-3">
           <Field label="邮箱密码 / 授权码">
@@ -868,7 +872,7 @@ export default function TasksPage({
 
       <Modal
         open={!!retryLogTask}
-        title={`重试记录 · ${retryLogTask?.mailbox || ''}`}
+        title={`继续记录 · ${retryLogTask?.mailbox || ''}`}
         width="max-w-3xl"
         onClose={() => setRetryLogTask(null)}
         footer={<Button onClick={() => setRetryLogTask(null)}>关闭</Button>}
@@ -876,7 +880,7 @@ export default function TasksPage({
         {retriesLoading ? (
           <Empty text="加载中…" />
         ) : !retriesData?.items?.length ? (
-          <Empty text="这个任务没有重试记录" />
+          <Empty text="这个任务没有继续记录" />
         ) : (
           <div className="max-h-[60vh] overflow-auto rounded-lg border border-slate-200 dark:border-slate-700">
             <table className="w-full text-left text-xs">

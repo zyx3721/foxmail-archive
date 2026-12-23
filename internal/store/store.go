@@ -85,6 +85,9 @@ const (
 	StatusCancelled = "5"
 )
 
+// InterruptedErrorMsg is shown when the service stops or restarts mid-task.
+const InterruptedErrorMsg = "服务已停止或重启，任务已中断；已下载的邮件已保留，点击「继续」重新输入密码可接着下载，完成后才会生成归档包"
+
 var StatusText = map[string]string{
 	StatusWait:      "排队中",
 	StatusRunning:   "归档中",
@@ -248,10 +251,10 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
-// MarkInterruptedFailed marks leftover running/paused tasks as failed on startup.
+// MarkInterruptedFailed marks leftover queued/running/paused tasks as resumable failures on startup.
 func (s *Store) MarkInterruptedFailed() (int64, error) {
-	res, err := s.db.Exec(`UPDATE tasks SET status=?, error_msg=?, end_time=? WHERE status IN (?,?)`,
-		StatusFail, "程序异常退出，点重试继续", NowStr(), StatusRunning, StatusPaused)
+	res, err := s.db.Exec(`UPDATE tasks SET status=?, error_msg=?, end_time=?, current_folder='' WHERE status IN (?,?,?)`,
+		StatusFail, InterruptedErrorMsg, NowStr(), StatusWait, StatusRunning, StatusPaused)
 	if err != nil {
 		return 0, err
 	}

@@ -76,7 +76,7 @@ func (s *shared) addFail(folder, msg string) int {
 	s.failCount++
 	s.consecFail++
 	if s.consecFail >= maxConsecutiveFail && s.abort == "" {
-		s.abort = fmt.Sprintf("连续 %d 封下载失败，连接已无法恢复（最后一封：%s）。已成功 %d 封，可点「重试」接着下，已下载的会自动跳过", maxConsecutiveFail, msg, s.doneCount)
+		s.abort = fmt.Sprintf("连续 %d 封下载失败，连接已无法恢复（最后一封：%s）。已成功 %d 封，可点「继续」接着下，已下载的会自动跳过", maxConsecutiveFail, msg, s.doneCount)
 	}
 	return s.failCount
 }
@@ -199,6 +199,15 @@ func (m *Manager) archiveRootFor(task *store.Task) string {
 	return m.cfg.DefaultArchiveDir
 }
 
+// finishInterrupted records an interrupted task without packaging or removing its work dir.
+func (m *Manager) finishInterrupted(id string, done int, doneSize int64, failCount int) {
+	_ = m.st.UpdateTask(id, map[string]any{
+		"status": store.StatusFail, "error_msg": store.InterruptedErrorMsg, "end_time": store.NowStr(),
+		"current_folder": "", "done_count": done, "done_size": doneSize, "fail_count": failCount,
+	})
+	m.emitTask()
+}
+
 func (m *Manager) finishFail(id, msg string, done int, doneSize int64, failCount int) {
 	_ = m.st.UpdateTask(id, map[string]any{
 		"status": store.StatusFail, "error_msg": msg, "end_time": store.NowStr(),
@@ -243,12 +252,15 @@ func (m *Manager) runTask(id string) {
 	pw := m.pw[id]
 	m.mu.Unlock()
 	if pw == "" {
-		m.finishFail(id, "任务凭据已失效，请重新提交（重试时需重新输入密码）", 0, 0, 0)
+		m.finishFail(id, "任务凭据已失效，请重新提交（继续时需重新输入密码）", 0, 0, 0)
 		return
 	}
 	ctrl := newControl()
 	m.mu.Lock()
 	m.ctrls[id] = ctrl
+	if m.shuttingDown {
+		ctrl.interrupt()
+	}
 	m.mu.Unlock()
 	defer func() {
 		m.mu.Lock()
@@ -448,7 +460,9 @@ func (m *Manager) runTask(id string) {
 	}
 
 	if len(folders) == 0 {
-		if ctrl.isCancelled() {
+		if ctrl.isInterrupted() {
+			m.finishInterrupted(id, 0, 0, 0)
+		} else if ctrl.isCancelled() {
 			_ = m.st.UpdateTask(id, map[string]any{
 				"status": store.StatusCancelled, "error_msg": "任务已被手动取消", "end_time": store.NowStr(), "current_folder": "",
 			})
@@ -716,7 +730,7 @@ func (m *Manager) runTask(id string) {
 			}
 			retries--
 			if retries < 0 {
-				sh.setAbort("下载过程中连接反复中断，已停止。已下载的不会丢，可点「重试」接着下")
+				sh.setAbort("下载过程中连接反复中断，已停止。已下载的不会丢，可点「继续」接着下")
 				break
 			}
 		}
@@ -726,6 +740,10 @@ func (m *Manager) runTask(id string) {
 	done, doneSize, failCount := sh.totals()
 	archiveRoot := m.archiveRootFor(t)
 
+	if ctrl.isInterrupted() {
+		m.finishInterrupted(id, done, doneSize, failCount)
+		return
+	}
 	if ctrl.isCancelled() {
 		var zipPath string
 		var zipSize int64
@@ -757,7 +775,7 @@ func (m *Manager) runTask(id string) {
 	}
 	allowed := int(float64(totalMails) * 0.02)
 	if totalMails > 0 && failCount > allowed {
-		msg := fmt.Sprintf("有 %d 封邮件下载失败（超过 2%% 容差），已下载的不会丢，可点「重试」接着下", failCount)
+		msg := fmt.Sprintf("有 %d 封邮件下载失败（超过 2%% 容差），已下载的不会丢，可点「继续」接着下", failCount)
 		m.finishFail(id, msg, done, doneSize, failCount)
 		return
 	}

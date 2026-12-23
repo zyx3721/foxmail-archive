@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"foxmail-archive/internal/config"
 	"foxmail-archive/internal/logx"
@@ -26,10 +27,11 @@ const (
 )
 
 type control struct {
-	mu        sync.Mutex
-	cond      *sync.Cond
-	paused    bool
-	cancelled bool
+	mu          sync.Mutex
+	cond        *sync.Cond
+	paused      bool
+	cancelled   bool
+	interrupted bool
 }
 
 func newControl() *control {
@@ -59,10 +61,26 @@ func (c *control) cancel() {
 	c.mu.Unlock()
 }
 
+// interrupt stops the task because the service is shutting down, keeping partial files.
+func (c *control) interrupt() {
+	c.mu.Lock()
+	c.interrupted = true
+	c.cancelled = true
+	c.paused = false
+	c.cond.Broadcast()
+	c.mu.Unlock()
+}
+
 func (c *control) isCancelled() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.cancelled
+}
+
+func (c *control) isInterrupted() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.interrupted
 }
 
 // waitPaused blocks while paused; returns false when cancelled.
@@ -109,6 +127,9 @@ type Manager struct {
 	pw     map[string]string
 	ctrls  map[string]*control
 	queued map[string]bool
+
+	shuttingDown bool
+	taskWG       sync.WaitGroup
 }
 
 func NewManager(cfg *config.Config, st *store.Store, idx *store.SearchIndex, logger *logx.Logger) *Manager {
@@ -139,18 +160,28 @@ func (m *Manager) worker() {
 	for id := range m.queue {
 		m.mu.Lock()
 		delete(m.queued, id)
+		if m.shuttingDown {
+			m.mu.Unlock()
+			continue
+		}
+		m.taskWG.Add(1)
 		m.mu.Unlock()
-		t, err := m.st.GetTask(id)
-		if err != nil || t == nil {
-			m.dropPassword(id)
-			continue
-		}
-		if t.Status == store.StatusCancelled || t.Status == store.StatusSuccess {
-			m.dropPassword(id)
-			continue
-		}
-		m.runTask(id)
+		m.runQueued(id)
+		m.taskWG.Done()
 	}
+}
+
+func (m *Manager) runQueued(id string) {
+	t, err := m.st.GetTask(id)
+	if err != nil || t == nil {
+		m.dropPassword(id)
+		return
+	}
+	if t.Status == store.StatusCancelled || t.Status == store.StatusSuccess {
+		m.dropPassword(id)
+		return
+	}
+	m.runTask(id)
 }
 
 func (m *Manager) dropPassword(id string) {
@@ -377,16 +408,16 @@ func (m *Manager) RetryTask(id string, req RetryRequest) (*store.Task, error) {
 		return nil, errors.New("任务不存在")
 	}
 	if strings.TrimSpace(req.Password) == "" {
-		return nil, errors.New("重试需要重新输入邮箱密码或客户端授权码")
+		return nil, errors.New("继续需要重新输入邮箱密码或客户端授权码")
 	}
 	m.mu.Lock()
 	c := m.ctrls[id]
 	m.mu.Unlock()
 	if c != nil || t.Status == store.StatusRunning || t.Status == store.StatusPaused {
-		return nil, errors.New("任务正在运行或已暂停，不能重试")
+		return nil, errors.New("任务正在运行或已暂停，不能继续")
 	}
 	if t.Status == store.StatusSuccess && t.FailCount == 0 {
-		return nil, errors.New("任务已完成且没有失败邮件，无需重试")
+		return nil, errors.New("任务已完成且没有失败邮件，无需继续")
 	}
 	host := strings.TrimSpace(req.Host)
 	if host == "" {
@@ -441,11 +472,30 @@ func (m *Manager) DeleteTask(id string, deleteFiles bool) error {
 	return nil
 }
 
-// Shutdown cancels running tasks (best effort).
+// Shutdown interrupts running tasks without packaging cancelled archives, keeping partial files for resume.
 func (m *Manager) Shutdown() {
+	m.ShutdownWait(5 * time.Second)
+}
+
+// ShutdownWait interrupts running tasks and waits up to timeout for them to persist interrupted state.
+func (m *Manager) ShutdownWait(timeout time.Duration) {
 	m.mu.Lock()
+	m.shuttingDown = true
 	for _, c := range m.ctrls {
-		c.cancel()
+		c.interrupt()
 	}
 	m.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		m.taskWG.Wait()
+		close(done)
+	}()
+	if timeout <= 0 {
+		<-done
+		return
+	}
+	select {
+	case <-done:
+	case <-time.After(timeout):
+	}
 }

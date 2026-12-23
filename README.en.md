@@ -59,7 +59,7 @@ The left-side navigation groups pages into Overview / Archive / Vault / System. 
 
 ### Archive tasks
 
-Each task shows its mailbox, status, folder and message counts, a size-based progress bar, current folder and failure count. Expand per-folder progress, multi-select completed tasks for batch import into Foxmail / Mac package download, inspect retry logs, pause / resume / cancel / retry / delete tasks or download packages.
+Each task shows its mailbox, status, folder and message counts, a size-based progress bar, current folder and failure count. Expand per-folder progress, multi-select completed tasks for batch import into Foxmail / Mac package download, inspect continue logs, pause / resume / cancel / continue / delete tasks or download packages; tasks interrupted by service stop or restart stay resumable and produce the final archive only after Continue completes.
 
 | Archive tasks |
 | :---: |
@@ -88,7 +88,7 @@ Foxmail Accounts and Vault Backups list local and backed-up account directories,
 | Capability | Description |
 | --- | --- |
 | Mailbox preflight | Read-only IMAP statistics per folder: message count, total size and oldest date, plus estimated total size and duration; selected folders can be carried into a task |
-| Archive tasks | Serial task queue with parallel connections inside one task; size-based and per-folder progress; pause, resume, cancel, retry (password required again), resume from downloaded files and a 2% failure tolerance |
+| Archive tasks | Serial task queue with parallel connections inside one task; size-based and per-folder progress; pause, resume, cancel, continue (password required again), recovery after service restart, resume from downloaded files and a 2% failure tolerance |
 | Archive packages | Layered zip (`.eml` files + `归档结构.json` + `邮件清单.csv` + import guide), automatically generated flat package, Mac profile package, Windows import package |
 | Import into Foxmail | On macOS, generate accounts under `Profiles/` and restart Foxmail; on Windows download the Windows package or use Ingest into Foxmail |
 | Batch archive | Paste a list of mailboxes with a shared password; per-line passwords, deduplication and per-line skip reasons; mailboxes run one at a time |
@@ -104,7 +104,7 @@ Foxmail Accounts and Vault Backups list local and backed-up account directories,
 | --- | --- | --- |
 | Overview | Overview | Archive, vault and Foxmail summary, directory paths, recent operations |
 | Archive | Preflight | Count-only inspection to pick folders |
-| Archive | Archive Tasks | Submit tasks, live progress, multi-select batch import/download, retry logs, pause/resume/cancel/retry |
+| Archive | Archive Tasks | Submit tasks, live progress, multi-select batch import/download, continue logs, pause/resume/cancel/continue |
 | Archive | Batch Archive | Submit a list of mailboxes and inspect per-line results |
 | Archive | Mail Browse | Folder browsing, body preview, cross-mailbox search |
 | Vault | Vault Collect | Collect mailboxes into Foxmail account directories |
@@ -167,7 +167,7 @@ flowchart TB
    - downloads use `UID FETCH (UID BODY.PEEK[])` so server-side seen flags stay untouched
    - shared progress is flushed to SQLite every 1.5 seconds and pushed over SSE
 3. After downloads finish, the work directory receives `归档结构.json`, `邮件清单.csv` and the import guide, then is zipped and removed. On success the flat package and search index are built asynchronously.
-4. Cancelling a task packs downloaded messages into `*_已取消.zip`; failures keep the work directory for retry; retrying a completed task with missing messages first extracts the old zip and re-fetches only missing UIDs.
+4. Manually cancelling a task packs downloaded messages into `*_已取消.zip`; failures or service stop/restart interruptions keep the work directory for Continue, and interruption never produces a cancelled zip — after restart click Continue and re-enter the password to keep downloading, and the final archive is produced only on completion; continuing a completed task with missing messages first extracts the old zip and re-fetches only missing UIDs.
 5. Vault collection mechanics:
    - Each job runs its accounts one at a time while multiple jobs may run concurrently, and the same mailbox is never executed by two running jobs at once.
    - Writes into `.collect-<mailbox>.partial`, then renames on success; each written message commits the temporary account database transaction, so interruption keeps committed progress.
@@ -188,7 +188,7 @@ flowchart TB
 | Connections | `MAIL_WORKERS` 1–8, default 4; on `Too many simultaneous connections` falls back to a single connection |
 | Batch planning | At most 8 MB / 200 messages per batch (vault collection: 8 MB / 25 messages) |
 | Retry and backoff | Single message retried up to 5 times, batch 3 times, reconnect up to 3 times with 1–8 s delays |
-| Circuit breaker | 30 consecutive failed messages on a worker stops the task and suggests retrying |
+| Circuit breaker | 30 consecutive failed messages on a worker stops the task and suggests continuing |
 | Completion | Failure ratio ≤ 2% counts as complete, while failure count is still displayed ("N messages missing") |
 | Timeout | 300 s per socket operation; flat package and search index are built after completion |
 
@@ -296,7 +296,7 @@ GO_BIN=/path/to/go1.20.14/bin/go VERSION=1.0.0 bash scripts/build-mac.sh
   - Windows automatic batch ingest quits Foxmail, creates new local IMAP account directories and registers them in `FMStorage.list` (create-only, never overwrite).
   - macOS automatic batch ingest copies selected backup directories into `Profiles/`.
 - There is no "write back to IMAP" feature: archiving and backup never write messages to a mailbox server.
-- Logs and error messages never include password fields; retrying a task requires entering the mailbox password again.
+- Logs and error messages never include password fields; continuing a task requires entering the mailbox password again.
 
 ## API summary
 
@@ -360,7 +360,7 @@ The last mainstream browsers for Windows 7 are Chrome 109, Edge 109 and Firefox 
 
 ### Why does completion say "N messages missing"?
 
-When the server repeatedly fails on individual messages (damaged attachments, per-message timeout, malformed headers), those messages are skipped. If failures stay within the 2% tolerance the task is still marked complete. Click Retry, re-enter the password and already downloaded messages are skipped so only missing parts are fetched.
+When the server repeatedly fails on individual messages (damaged attachments, per-message timeout, malformed headers), those messages are skipped. If failures stay within the 2% tolerance the task is still marked complete. Click Continue, re-enter the password and already downloaded messages are skipped so only missing parts are fetched.
 
 ### Can archives be imported into Foxmail / Outlook?
 
