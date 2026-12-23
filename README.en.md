@@ -440,6 +440,7 @@ Automated tests cover IMAP modified UTF-7, MIME/GBK header decoding and file nam
 
 | Version | Release date | Notes |
 | --- | --- | --- |
+| [v2.0.0](verchanglog/v2.0.0.md) | 2026-12-23 | Batch ingest into Foxmail, original-email account directories and legacy alias migration, parallel vault collection and restart recovery, cross-platform restore protection, overview cache and UI/log improvements |
 | [v1.0.0](verchanglog/v1.0.0.md) | 2026-12-23 | First stable release: mailbox preflight and archiving, mail browsing and full-text search, vault collection and Foxmail account management, read-only IMAP ingest, operation log and settings |
 
 ## Acknowledgements
