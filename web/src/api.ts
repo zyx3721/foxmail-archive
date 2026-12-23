@@ -165,6 +165,7 @@ export interface AccountInfo {
   from_tool: boolean;
   registered?: boolean;
   in_foxmail?: boolean;
+  format?: string;
 }
 
 export interface VaultState {
@@ -234,6 +235,24 @@ export interface PushAccount {
   folders: number;
   mails: number;
   folder_list: { name: string; mails: number }[];
+  exists?: boolean;
+}
+
+export interface IngestItem {
+  name: string;
+  login_email?: string;
+  dir?: string;
+  status: string;
+  message?: string;
+}
+
+export interface IngestReport {
+  items: IngestItem[];
+  created: number;
+  skipped: number;
+  failed: number;
+  opened: boolean;
+  open_error?: string;
 }
 
 export interface PushState {
@@ -247,6 +266,7 @@ export interface PushState {
   accounts: PushAccount[];
   log: string[];
   ssl: boolean;
+  last_ingest?: IngestReport | null;
 }
 
 export interface SearchItem {

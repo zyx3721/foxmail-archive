@@ -1,24 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, fmtSize, PushState, VaultState } from '../api';
+import { api, fmtSize, IngestReport, PushState, VaultState } from '../api';
 import { Badge, Button, Card, Empty, Field, FolderChips, Input, useToast } from '../ui';
-
-interface IngestItem {
-  name: string;
-  login_email?: string;
-  dir?: string;
-  status: string;
-  message?: string;
-}
-
-interface IngestReport {
-  items: IngestItem[];
-  created: number;
-  skipped: number;
-  failed: number;
-  opened: boolean;
-  open_error?: string;
-}
 
 export default function PushPage() {
   const { toast } = useToast();
@@ -26,7 +9,6 @@ export default function PushPage() {
   const [port, setPort] = useState(143);
   const [password, setPassword] = useState('foxmail');
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [ingestReport, setIngestReport] = useState<IngestReport | null>(null);
   const logRef = useRef<HTMLPreElement>(null);
 
   const { data: state } = useQuery({
@@ -51,9 +33,12 @@ export default function PushPage() {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [state?.log?.length]);
 
-  const accountNamesKey = (state?.accounts || []).map(a => a.name).join('\n');
+  const selectableAccountKey = (state?.accounts || [])
+    .filter(a => !a.exists)
+    .map(a => a.name)
+    .join('\n');
   useEffect(() => {
-    const names = new Set((state?.accounts || []).map(a => a.name));
+    const names = new Set((state?.accounts || []).filter(a => !a.exists).map(a => a.name));
     setSelected(prev => {
       let changed = false;
       const next = new Set<string>();
@@ -63,11 +48,14 @@ export default function PushPage() {
       }
       return changed ? next : prev;
     });
-  }, [accountNamesKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selectableAccountKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const accounts = state?.accounts || [];
-  const selectedNames = accounts.filter(a => selected.has(a.name)).map(a => a.name);
-  const allSelected = accounts.length > 0 && selectedNames.length === accounts.length;
+  const selectableAccounts = accounts.filter(a => !a.exists);
+  const selectedNames = selectableAccounts.filter(a => selected.has(a.name)).map(a => a.name);
+  const allSelected =
+    selectableAccounts.length > 0 && selectedNames.length === selectableAccounts.length;
+  const ingestReport: IngestReport | null = state?.last_ingest ?? null;
   const isWin = vault?.is_win ?? true;
   const currentPort = state?.running ? state.port : Number(port) || 143;
   const currentPwd = state?.running ? state.password : password || 'foxmail';
@@ -104,7 +92,9 @@ export default function PushPage() {
         },
       }),
     onSuccess: res => {
-      setIngestReport(res);
+      qc.setQueryData<PushState>(['pushState'], prev =>
+        prev ? { ...prev, last_ingest: res } : prev
+      );
       if (res.open_error) {
         toast(`已创建 ${res.created} 个账号，但${res.open_error}`, 'warn');
       } else if (res.failed > 0) {
@@ -145,7 +135,7 @@ export default function PushPage() {
     });
   };
   const toggleAll = () => {
-    setSelected(allSelected ? new Set() : new Set(accounts.map(a => a.name)));
+    setSelected(allSelected ? new Set() : new Set(selectableAccounts.map(a => a.name)));
   };
   const copyText = async (text: string, okMsg: string) => {
     try {
@@ -299,7 +289,7 @@ export default function PushPage() {
                   type="checkbox"
                   className="h-4 w-4 accent-blue-600"
                   checked={allSelected}
-                  disabled={accounts.length === 0}
+                  disabled={selectableAccounts.length === 0}
                   onChange={toggleAll}
                 />
                 全选
@@ -338,19 +328,28 @@ export default function PushPage() {
               {accounts.map(a => (
                 <div
                   key={a.name}
-                  className="rounded-lg border border-slate-100 dark:border-slate-800 px-3 py-2"
+                  className={
+                    'rounded-lg border px-3 py-2 ' +
+                    (a.exists
+                      ? 'border-slate-100 bg-slate-50/60 dark:border-slate-800 dark:bg-slate-800/30'
+                      : 'border-slate-100 dark:border-slate-800')
+                  }
                 >
                   <div className="flex items-start gap-2.5">
                     <input
                       type="checkbox"
-                      className="mt-0.5 h-4 w-4 shrink-0 accent-blue-600"
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
                       checked={selected.has(a.name)}
+                      disabled={!!a.exists}
                       onChange={() => toggleAccount(a.name)}
-                      aria-label={`选择 ${a.name}`}
+                      aria-label={a.exists ? `${a.name} 已存在` : `选择 ${a.name}`}
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-mono text-xs font-medium text-fg">{a.name}</span>
+                        <span className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-xs font-medium text-fg">{a.name}</span>
+                          {a.exists && <Badge tone="slate">该账号已存在</Badge>}
+                        </span>
                         <div className="flex items-center gap-2">
                           <span className="text-xs text-fg-muted">
                             {a.folders} 个文件夹 · {a.mails} 封

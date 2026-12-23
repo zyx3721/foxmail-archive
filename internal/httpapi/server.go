@@ -1354,6 +1354,9 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request, segs []strin
 			s.failErr(w, 400, err)
 			return
 		}
+		if report != nil {
+			s.d.Push.SetLastIngestReport(report)
+		}
 		if report != nil && report.Created > 0 {
 			s.d.Push.AddLog(fmt.Sprintf("自动批量灌入完成：新建 %d 个，跳过 %d 个，失败 %d 个", report.Created, report.Skipped, report.Failed))
 		}

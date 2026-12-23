@@ -82,6 +82,9 @@ func New(cfg *config.Config) (*App, error) {
 	archMgr.Emit = bus.Publish
 	pushSvc := imapserver.NewService(func() string { return vaultSvc.BackupDir() })
 	pushSvc.Emit = bus.Publish
+	pushSvc.SetAccountExists(func(name string) bool {
+		return foxmailenv.HasAccountDir(vaultSvc.FoxmailRoot(), name)
+	})
 
 	handler := httpapi.New(httpapi.Deps{
 		Cfg: cfg, Store: st, Search: idx, Vault: vaultSvc, Archiver: archMgr, Push: pushSvc, Bus: bus,

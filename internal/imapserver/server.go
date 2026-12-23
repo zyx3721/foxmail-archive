@@ -349,6 +349,7 @@ type accountView struct {
 	Path       string `json:"path"`
 	Folders    int    `json:"folders"`
 	Mails      int    `json:"mails"`
+	Exists     bool   `json:"exists"`
 	FolderList []struct {
 		Name  string `json:"name"`
 		Mails int    `json:"mails"`
@@ -372,6 +373,8 @@ type Service struct {
 	conns     map[net.Conn]bool
 
 	lastSelectLog map[string]time.Time
+	accountExists func(string) bool
+	lastIngest    any
 
 	// Emit notifies the HTTP/SSE layer about new log lines.
 	Emit func(event string)
@@ -606,6 +609,8 @@ func (s *Service) State() map[string]any {
 	clients := s.clients
 	stats := s.stats
 	logs := append([]string{}, s.logs...)
+	accountExists := s.accountExists
+	lastIngest := s.lastIngest
 	s.mu.Unlock()
 	profiles := s.refresh(false)
 	names := make([]string, 0, len(profiles))
@@ -618,7 +623,10 @@ func (s *Service) State() map[string]any {
 		p := profiles[strings.ToLower(n)]
 		folders := p.Folders()
 		total := 0
-		av := accountView{Name: p.Name, Path: p.Path, Folders: len(folders)}
+		av := accountView{
+			Name: p.Name, Path: p.Path, Folders: len(folders),
+			Exists: accountExists != nil && accountExists(p.Name),
+		}
 		for _, f := range folders {
 			cnt := len(p.Mails(f.BoxID))
 			total += cnt
@@ -639,6 +647,7 @@ func (s *Service) State() map[string]any {
 	return map[string]any{
 		"running": running, "port": port, "password": pw, "host": "127.0.0.1",
 		"uptime": uptime, "clients": clients, "stats": stats, "accounts": accounts, "log": logs, "ssl": false,
+		"last_ingest": lastIngest,
 	}
 }
 
@@ -664,6 +673,20 @@ func (s *Service) AddLog(text string) {
 		return
 	}
 	s.log(text, "")
+}
+
+// SetAccountExists installs the callback used to report accounts already present in Foxmail.
+func (s *Service) SetAccountExists(fn func(string) bool) {
+	s.mu.Lock()
+	s.accountExists = fn
+	s.mu.Unlock()
+}
+
+// SetLastIngestReport stores the latest successful batch ingest report in process memory.
+func (s *Service) SetLastIngestReport(report any) {
+	s.mu.Lock()
+	s.lastIngest = report
+	s.mu.Unlock()
 }
 
 type connState struct {

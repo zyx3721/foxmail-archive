@@ -278,3 +278,30 @@ func TestSelectLogDeduplicatesAcrossConnections(t *testing.T) {
 		}
 	}
 }
+
+func TestStateReportsExistsAndLastIngest(t *testing.T) {
+	backup := t.TempDir()
+	acc := filepath.Join(backup, "exists@example.com")
+	b, err := foxmailprofile.Open(acc, "exists@example.com", []foxmailprofile.Folder{
+		{Raw: "INBOX", Display: "收件箱"},
+	}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(func() string { return backup })
+	defer svc.Stop()
+	svc.SetAccountExists(func(name string) bool { return name == "exists@example.com" })
+	svc.SetLastIngestReport(map[string]any{"created": 1})
+	st := svc.State()
+	accounts, _ := st["accounts"].([]accountView)
+	if len(accounts) != 1 || !accounts[0].Exists {
+		t.Fatalf("exists flag not reported: %+v", st["accounts"])
+	}
+	report, _ := st["last_ingest"].(map[string]any)
+	if report == nil || report["created"] != 1 {
+		t.Fatalf("last_ingest not reported: %+v", st["last_ingest"])
+	}
+}
