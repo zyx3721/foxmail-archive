@@ -153,7 +153,8 @@ func (s *Service) BatchIngestMac(accounts []string) (*IngestReport, error) {
 }
 
 // BatchIngestWindows creates minimal Foxmail account shells from the embedded template and registers them.
-// Accounts use deterministic fixed-length local.test aliases and connect to 127.0.0.1:<port> without SSL.
+// Storage directories and FMStorage.list use the original mailbox address; Account.rec0 uses the
+// original address when it fits the fixed 2 KB config blocks, otherwise a transparent internal alias.
 func (s *Service) BatchIngestWindows(accounts []string, port int) (*IngestReport, error) {
 	if !foxmailenv.IsWindows {
 		return nil, errors.New("仅 Windows 支持创建 Foxmail 本地 IMAP 账号")
@@ -179,51 +180,90 @@ func (s *Service) BatchIngestWindows(accounts []string, port int) (*IngestReport
 	storageDir := filepath.Join(root, foxmailenv.AccountsDirName())
 	registered := foxmailenv.ListRegistered(root)
 	report := &IngestReport{Items: make([]IngestItem, len(names))}
-	type pendingItem struct {
+	type planItem struct {
 		idx  int
 		name string
 	}
-	var pending []pendingItem
-	var repairs []pendingItem
+	var pending, repairs, migrations []planItem
 	for i, name := range names {
-		loginEmail := foxmailenv.WindowsImapLoginEmail(name)
-		item := IngestItem{Name: name, LoginEmail: loginEmail}
+		item := IngestItem{Name: name, LoginEmail: name}
 		if !backupProfileReady(bdir, name) {
 			item.Status = "failed"
 			item.Message = "备份库中没有可灌入的账号目录（缺少 messages.db 或 Mail）"
 			report.Items[i] = item
 			continue
 		}
-		target := filepath.Join(storageDir, loginEmail)
+		target := filepath.Join(storageDir, name)
 		item.Dir = target
-		if _, err := os.Stat(target); err == nil {
+		if st, err := os.Stat(target); err == nil {
 			item.Status = "skipped"
-			item.Message = "Foxmail 中已存在同名账号目录"
 			report.Items[i] = item
-			if _, err := os.Stat(filepath.Join(target, "Accounts", "Account.cfg")); err == nil {
-				repairs = append(repairs, pendingItem{idx: i, name: name})
+			if st.IsDir() && foxmailenv.IsGeneratedWindowsAccount(target) {
+				item.Message = "Foxmail 中已存在同名账号目录"
+				repairs = append(repairs, planItem{idx: i, name: name})
+			} else {
+				item.Message = "Foxmail 中已存在同名账号目录（未修改）"
 			}
 			continue
 		}
-		if registered[strings.ToLower(loginEmail)] {
+		alias := foxmailenv.WindowsImapLoginEmail(name)
+		aliasDir := filepath.Join(storageDir, alias)
+		if st, err := os.Stat(aliasDir); err == nil && st.IsDir() {
+			item.Status = "skipped"
+			report.Items[i] = item
+			if registered[strings.ToLower(name)] {
+				item.Message = "Foxmail 中已存在旧别名账号目录，但登记表已有原始邮箱，未自动迁移"
+				continue
+			}
+			item.Message = "Foxmail 中已存在旧别名账号目录"
+			migrations = append(migrations, planItem{idx: i, name: name})
+			continue
+		}
+		if registered[strings.ToLower(name)] {
 			item.Status = "skipped"
 			item.Message = "Foxmail 登记表中已存在该账号"
 			report.Items[i] = item
 			continue
 		}
+		if registered[strings.ToLower(alias)] {
+			item.Status = "skipped"
+			item.Message = "Foxmail 登记表中已存在旧别名账号"
+			report.Items[i] = item
+			continue
+		}
 		report.Items[i] = item
-		pending = append(pending, pendingItem{idx: i, name: name})
+		pending = append(pending, planItem{idx: i, name: name})
 	}
-	if len(pending) > 0 || len(repairs) > 0 {
+	changed := false
+	if len(pending) > 0 || len(repairs) > 0 || len(migrations) > 0 {
 		if err := foxmailenv.EnsureStopped(); err != nil {
 			return nil, fmt.Errorf("退出 Foxmail 失败：%w", err)
 		}
+		for _, p := range migrations {
+			item := &report.Items[p.idx]
+			loginEmail, err := foxmailenv.MigrateWindowsAliasAccount(root, p.name)
+			if err != nil {
+				if errors.Is(err, foxmailenv.ErrFoxmailAccountExists) {
+					item.Message = "迁移跳过：目标目录或登记表已存在"
+				} else {
+					item.Status = "failed"
+					item.Message = "迁移旧别名账号失败：" + err.Error()
+				}
+				continue
+			}
+			item.LoginEmail = loginEmail
+			item.Dir = filepath.Join(storageDir, p.name)
+			item.Message = "已将旧别名账号目录与登记表迁移为原始邮箱名"
+			changed = true
+		}
 		for _, p := range repairs {
 			item := &report.Items[p.idx]
-			if err := foxmailenv.UpdateWindowsAccountDisplay(root, p.name); err != nil {
-				item.Message = "Foxmail 中已存在同名账号目录；更新显示名失败：" + err.Error()
+			loginEmail, err := foxmailenv.SyncWindowsAccount(root, p.name)
+			if err != nil {
+				item.Message = "Foxmail 中已存在同名账号目录；同步原始邮箱字段失败：" + err.Error()
 			} else {
-				item.Message = "Foxmail 中已存在同名账号目录（已同步原始邮箱显示名）"
+				item.LoginEmail = loginEmail
+				item.Message = "Foxmail 中已存在同名账号目录（已同步原始邮箱字段与显示名）"
 			}
 		}
 		for _, p := range pending {
@@ -243,10 +283,11 @@ func (s *Service) BatchIngestWindows(accounts []string, port int) (*IngestReport
 			item.LoginEmail = created.LoginEmail
 			item.Dir = created.Dir
 			item.Message = fmt.Sprintf("已创建 Foxmail 账号，将通过 127.0.0.1:%d 收取", port)
+			changed = true
 		}
 	}
 	report.fillCounts()
-	if report.Created > 0 {
+	if changed {
 		s.notify("vault-changed")
 		if err := foxmailenv.OpenFoxmail(root); err != nil {
 			report.OpenError = "账号已创建，但打开 Foxmail 失败：" + err.Error()

@@ -65,8 +65,8 @@ func TestWinTemplateSanitizedAndBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if login != WindowsImapLoginEmail("wanhoujun@sunline.cn") {
-		t.Fatalf("login mismatch: %q", login)
+	if login != "wanhoujun@sunline.cn" {
+		t.Fatalf("login should use original email: %q", login)
 	}
 	if len(cfg) != 2048 || len(htb) != 176 || len(built) != winTemplateRec0Size {
 		t.Fatalf("unexpected template sizes: cfg=%d htb=%d rec=%d", len(cfg), len(htb), len(built))
@@ -78,10 +78,39 @@ func TestWinTemplateSanitizedAndBuild(t *testing.T) {
 		t.Fatal("placeholder local part remains in generated Account.rec0")
 	}
 	if got := bytes.Count(built, []byte(login)); got != 6 {
-		t.Fatalf("generated Account.rec0 contains alias %d times, want 6", got)
+		t.Fatalf("generated Account.rec0 contains email %d times, want 6", got)
 	}
 	if got := bytes.Count(built, utf16LEASCII(login)); got != 2 {
-		t.Fatalf("generated Account.rec0 contains UTF-16 alias %d times, want 2", got)
+		t.Fatalf("generated Account.rec0 contains UTF-16 email %d times, want 2", got)
+	}
+	if got := accountEmailFromRec0(built); got != login {
+		t.Fatalf("Account.rec0 Account field = %q, want %q", got, login)
+	}
+	// A 21-character address exercises variable-length RECF block rebuilding.
+	longerLogin, _, _, longerRec, err := buildWinTemplateFiles("hongzelong@sunline.cn", 143)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if longerLogin != "hongzelong@sunline.cn" || accountEmailFromRec0(longerRec) != longerLogin {
+		t.Fatalf("longer email was not written: login=%q field=%q", longerLogin, accountEmailFromRec0(longerRec))
+	}
+	if got := bytes.Count(longerRec, []byte("hongzelong@sunline.cn")); got != 6 {
+		t.Fatalf("longer email appears %d times in ASCII records, want 6", got)
+	}
+	// Addresses too large for the fixed 2 KB template blocks fall back to an internal alias.
+	tooLong := "verylonglocalpart1234567890@sunline.cn"
+	fallbackLogin, fallbackCfg, _, fallbackRec, err := buildWinTemplateFiles(tooLong, 143)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fallbackLogin != WindowsImapLoginEmail(tooLong) {
+		t.Fatalf("oversized account should fall back to alias, got %q", fallbackLogin)
+	}
+	if !bytes.Contains(fallbackCfg, utf16LEASCII(tooLong)) {
+		t.Fatal("oversized account display name should still use original email")
+	}
+	if !bytes.Contains(fallbackRec, []byte(fallbackLogin)) {
+		t.Fatal("oversized account fallback record should contain internal alias")
 	}
 	if bytes.Contains(cfg, utf16LEASCII(winTemplateLocal)) {
 		t.Fatal("placeholder remains in generated Account.cfg")
@@ -100,7 +129,7 @@ func TestCreateWindowsImapAccount(t *testing.T) {
 	}
 	root := t.TempDir()
 	listPath := filepath.Join(root, ListName)
-	initial := append([]byte{0xff, 0xfe}, utf16LEASCII("Storage\\base@example.com\\\r\n")...)
+	initial := append([]byte{0xff, 0xfe}, utf16LEASCII("Storage\\base@example.com\\"+"\r\n")...)
 	if err := os.WriteFile(listPath, initial, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -108,11 +137,14 @@ func TestCreateWindowsImapAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if created.LoginEmail != WindowsImapLoginEmail("wanhoujun@sunline.cn") {
+	if created.LoginEmail != "wanhoujun@sunline.cn" {
 		t.Fatalf("unexpected login: %q", created.LoginEmail)
 	}
-	if created.Dir != filepath.Join(root, "Storage", created.LoginEmail) {
+	if created.Dir != filepath.Join(root, "Storage", "wanhoujun@sunline.cn") {
 		t.Fatalf("unexpected dir: %q", created.Dir)
+	}
+	if !IsGeneratedWindowsAccount(created.Dir) {
+		t.Fatal("generated marker missing")
 	}
 	for _, name := range []string{"Account.cfg", "Account.htb", "Account.rec0"} {
 		if st, err := os.Stat(filepath.Join(created.Dir, "Accounts", name)); err != nil || st.IsDir() {
@@ -130,8 +162,8 @@ func TestCreateWindowsImapAccount(t *testing.T) {
 		t.Fatal("generated Account.rec0 is invalid")
 	}
 	checkIncomingPorts(t, rec, 1143)
-	if !ListRegistered(root)[strings.ToLower(created.LoginEmail)] {
-		t.Fatal("new account was not registered in FMStorage.list")
+	if !ListRegistered(root)[strings.ToLower("wanhoujun@sunline.cn")] {
+		t.Fatal("new account was not registered under original email in FMStorage.list")
 	}
 	cfg, err := os.ReadFile(filepath.Join(created.Dir, "Accounts", "Account.cfg"))
 	if err != nil {
@@ -143,6 +175,9 @@ func TestCreateWindowsImapAccount(t *testing.T) {
 	if err := UpdateWindowsAccountDisplay(root, "wanhoujun@sunline.cn"); err != nil {
 		t.Fatalf("update display: %v", err)
 	}
+	if login, err := SyncWindowsAccount(root, "wanhoujun@sunline.cn"); err != nil || login != "wanhoujun@sunline.cn" {
+		t.Fatalf("sync account: login=%q err=%v", login, err)
+	}
 	if _, err := CreateWindowsImapAccount(root, "wanhoujun@sunline.cn", 1143); !errors.Is(err, ErrFoxmailAccountExists) {
 		t.Fatalf("second create should return ErrFoxmailAccountExists, got %v", err)
 	}
@@ -150,12 +185,88 @@ func TestCreateWindowsImapAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second.LoginEmail == created.LoginEmail {
-		t.Fatal("different accounts generated the same alias")
+	if second.LoginEmail != "sunprint@sunline.cn" || second.Dir != filepath.Join(root, "Storage", "sunprint@sunline.cn") {
+		t.Fatalf("second account should use its original email: %+v", second)
 	}
 	gid1, _ := os.ReadFile(filepath.Join(created.Dir, "FMStorage.gid"))
 	gid2, _ := os.ReadFile(filepath.Join(second.Dir, "FMStorage.gid"))
 	if bytes.Equal(gid1, gid2) {
 		t.Fatal("each account must have a unique FMStorage.gid")
+	}
+	longName := "verylonglocalpart1234567890@sunline.cn"
+	third, err := CreateWindowsImapAccount(root, longName, 143)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if third.Dir != filepath.Join(root, "Storage", longName) || !strings.Contains(third.LoginEmail, "@local.test") {
+		t.Fatalf("oversized account should keep original dir and alias login: %+v", third)
+	}
+	if !ListRegistered(root)[strings.ToLower(longName)] {
+		t.Fatal("oversized account should register under original email")
+	}
+}
+
+func TestMigrateWindowsAliasAccount(t *testing.T) {
+	if !IsWindows {
+		t.Skip("Windows migration only runs on Windows")
+	}
+	root := t.TempDir()
+	listPath := filepath.Join(root, ListName)
+	initial := append([]byte{0xff, 0xfe}, utf16LEASCII("Storage\\base@example.com\\"+"\r\n")...)
+	if err := os.WriteFile(listPath, initial, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	name := "wanhoujun@sunline.cn"
+	created, err := CreateWindowsImapAccount(root, name, 1143)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias := WindowsImapLoginEmail(name)
+	legacy := filepath.Join(root, "Storage", alias)
+	if err := os.Rename(created.Dir, legacy); err != nil {
+		t.Fatal(err)
+	}
+	if ok, note := ReplaceRegisteredAccount(root, name, alias); !ok {
+		t.Fatalf("prepare legacy list: %s", note)
+	}
+	_ = os.Remove(filepath.Join(legacy, WindowsGeneratedMarker))
+	recPath := filepath.Join(legacy, "Accounts", "Account.rec0")
+	rec, err := os.ReadFile(recPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = bytes.ReplaceAll(rec, []byte(name), []byte(alias))
+	rec = bytes.ReplaceAll(rec, utf16LEASCII(name), utf16LEASCII(alias))
+	rec = bytes.ReplaceAll(rec, utf16LEASCII("wanhoujun"), utf16LEASCII("wanh33d1b"))
+	if err := os.WriteFile(recPath, rec, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := accountEmailFromRec0(rec); got != alias {
+		t.Fatalf("legacy record should contain alias, got %q", got)
+	}
+	login, err := MigrateWindowsAliasAccount(root, name)
+	if err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	if login != name {
+		t.Fatalf("login after migration = %q, want original email", login)
+	}
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatalf("legacy directory still exists: %v", err)
+	}
+	target := filepath.Join(root, "Storage", name)
+	if !IsGeneratedWindowsAccount(target) {
+		t.Fatal("migrated account marker missing")
+	}
+	registered := ListRegistered(root)
+	if !registered[strings.ToLower(name)] || registered[strings.ToLower(alias)] {
+		t.Fatalf("registration list not migrated: %+v", registered)
+	}
+	rec, err = os.ReadFile(filepath.Join(target, "Accounts", "Account.rec0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := accountEmailFromRec0(rec); got != name {
+		t.Fatalf("migrated Account field = %q, want %q", got, name)
 	}
 }

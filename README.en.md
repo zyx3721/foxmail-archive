@@ -178,7 +178,7 @@ flowchart TB
 6. Foxmail for Mac account directories are produced by `foxmailprofile`: schema comes from a local template profile when available, otherwise the built-in schema; messages are stored at `Mail/(mailid>>5 &31)/(mailid &31)/<mailid>.mail`.
 7. Ingest into Foxmail supports selecting/selecting all accounts for automatic batch ingest:
    - macOS: copy backup directories directly into Foxmail `Profiles/` and restart Foxmail.
-   - Windows: create non-SSL local IMAP account shells from the embedded template under `Storage/` (shown as the original email in Foxmail, with a transparent fixed login alias), register them in `FMStorage.list`, start the read-only IMAP service and let Foxmail receive mail automatically.
+   - Windows: create non-SSL local IMAP account shells under `Storage/<original email>/` from the embedded template (directory, `FMStorage.list` and internal email fields use the original address when it fits; oversized addresses fall back to a transparent internal alias), register them in `FMStorage.list`, start the read-only IMAP service and let Foxmail receive mail automatically.
    - Manual mode: still starts the read-only IMAP service; `imapserver` reads `messages.db` and `Mail/` by backup directory name or alias and never writes files.
 8. Archive/restore on Windows quits Foxmail when needed and registers or removes accounts in `FMStorage.list` byte-for-byte; macOS identifies accounts by the presence of `messages.db`.
 
@@ -294,7 +294,7 @@ GO_BIN=/path/to/go1.20.14/bin/go VERSION=1.0.0 bash scripts/build-mac.sh
 - Mailbox passwords / app passwords exist only in memory during the request and task lifetime: they are never written to databases, archive zips, logs, `vault.json` or Foxmail configuration; they are dropped when tasks finish, fail or are cancelled.
 - Vault directories containing Windows Foxmail accounts may include plaintext / near-plaintext credentials in `Account.rec0`; treat the vault as sensitive data and reset passwords after archiving offboarding accounts.
 - The read-only IMAP ingest service neither modifies the vault nor Foxmail's data directory; every mutating IMAP command is rejected.
-  - Windows automatic batch ingest quits Foxmail, creates new local IMAP account directories and registers them in `FMStorage.list` (create-only, never overwrite).
+  - Windows automatic batch ingest quits Foxmail, creates local IMAP account directories and registers them in `FMStorage.list` under the original email (create-only, never overwrite real accounts); legacy alias accounts are migrated automatically.
   - macOS automatic batch ingest copies selected backup directories into `Profiles/`.
 - There is no "write back to IMAP" feature: archiving and backup never write messages to a mailbox server.
 - Logs and error messages never include password fields; continuing a task requires entering the mailbox password again.
@@ -355,7 +355,7 @@ The last mainstream browsers for Windows 7 are Chrome 109, Edge 109 and Firefox 
 
 - Verify the IMAP account settings: server `127.0.0.1`, the port shown in the page, **SSL unchecked**, account name equal to a directory listed under "accounts available for ingest", password equal to the displayed password.
 - If Foxmail reports that Tencent Enterprise Mail accounts cannot use non-SSL login and SSL cannot be unchecked: when adding the account manually, use a placeholder address such as `wanhoujun@local.test` for the email account; the read-only service falls back to matching by the local part before `@`. Alternatively use automatic batch ingest.
-- Windows automatic batch ingest requires the default local password `foxmail`; Foxmail shows the original email address for generated accounts, while the internal login alias is only used by the local read-only service and is not shown in the UI or logs.
+- Windows automatic batch ingest requires the default local password `foxmail`; Storage directories and `FMStorage.list` use the original email address. `Account.rec0` fields also use it when it fits; only oversized addresses fall back to a transparent internal alias that is not shown in the UI or logs.
 - Ingested mail arrives as a new account; it does not merge into an existing account with the same name in Foxmail. Prefer the listed directory names.
 - If port 143 is taken, change it to e.g. 1143 in the page, restart the service and update the port in Foxmail.
 

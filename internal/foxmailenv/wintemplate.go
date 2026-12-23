@@ -28,6 +28,8 @@ const (
 	winTemplateDomain     = "local.test"
 	winTemplateRec0Size   = 2097280
 	winIngestPort         = 143
+	// WindowsGeneratedMarker identifies account directories created by this tool.
+	WindowsGeneratedMarker = ".foxmail-archive-generated"
 )
 
 // ErrFoxmailAccountExists means the target Foxmail account directory or FMStorage.list entry already exists.
@@ -40,8 +42,9 @@ type CreatedImapAccount struct {
 	Dir         string
 }
 
-// WindowsImapLoginEmail returns a deterministic 20-character local.test alias for a backup account.
-// The fixed length matches the placeholder in Account.rec0 so all replacements keep record sizes intact.
+// WindowsImapLoginEmail returns a deterministic 20-character local.test fallback alias.
+// It is used only when the original mailbox address is too long for the fixed template RECF blocks;
+// Storage directories and FMStorage.list still use the original mailbox address.
 func WindowsImapLoginEmail(accountName string) string {
 	base := strings.ToLower(strings.TrimSpace(accountName))
 	localPart := base
@@ -181,30 +184,41 @@ func buildWinTemplateFiles(accountName string, port int) (loginEmail string, cfg
 	if err != nil {
 		return "", nil, nil, nil, err
 	}
-	loginEmail = WindowsImapLoginEmail(accountName)
-	aliasLocal := strings.TrimSuffix(loginEmail, "@"+winTemplateDomain)
-	if len(loginEmail) != len(winTemplateEmail) || len(aliasLocal) != len(winTemplateLocal) {
-		return "", nil, nil, nil, errors.New("账号别名长度异常")
-	}
 	cfg, htb, rec, err = loadWinTemplate()
-	if err != nil {
-		return "", nil, nil, nil, err
-	}
-	rec, err = replaceFixedLen(rec, []byte(winTemplateEmail), []byte(loginEmail), 6)
-	if err != nil {
-		return "", nil, nil, nil, err
-	}
-	rec, err = replaceFixedLen(rec, utf16LEASCII(winTemplateEmail), utf16LEASCII(loginEmail), 2)
-	if err != nil {
-		return "", nil, nil, nil, err
-	}
-	rec, err = replaceFixedLen(rec, utf16LEASCII(winTemplateLocal), utf16LEASCII(aliasLocal), 4)
 	if err != nil {
 		return "", nil, nil, nil, err
 	}
 	cfg, err = patchWinAccountCfgDisplay(cfg, accountName)
 	if err != nil {
 		return "", nil, nil, nil, err
+	}
+	rewritten, rewriteErr := rewriteWindowsRec0Email(rec, accountName)
+	if rewriteErr == nil {
+		rec = rewritten
+		loginEmail = accountName
+	} else if errors.Is(rewriteErr, ErrWindowsEmailTooLong) {
+		// Very long addresses cannot fit the fixed 2 KB RECF config blocks; keep the
+		// deterministic internal alias while Storage directory and FMStorage.list still
+		// use the original email address.
+		loginEmail = WindowsImapLoginEmail(accountName)
+		aliasLocal := strings.TrimSuffix(loginEmail, "@"+winTemplateDomain)
+		if len(loginEmail) != len(winTemplateEmail) || len(aliasLocal) != len(winTemplateLocal) {
+			return "", nil, nil, nil, errors.New("账号别名长度异常")
+		}
+		rec, err = replaceFixedLen(rec, []byte(winTemplateEmail), []byte(loginEmail), 6)
+		if err != nil {
+			return "", nil, nil, nil, err
+		}
+		rec, err = replaceFixedLen(rec, utf16LEASCII(winTemplateEmail), utf16LEASCII(loginEmail), 2)
+		if err != nil {
+			return "", nil, nil, nil, err
+		}
+		rec, err = replaceFixedLen(rec, utf16LEASCII(winTemplateLocal), utf16LEASCII(aliasLocal), 4)
+		if err != nil {
+			return "", nil, nil, nil, err
+		}
+	} else {
+		return "", nil, nil, nil, rewriteErr
 	}
 	if err := patchWinTemplatePort(rec, port); err != nil {
 		return "", nil, nil, nil, err
@@ -237,20 +251,20 @@ func CreateWindowsImapAccount(root, accountName string, port int) (CreatedImapAc
 	if root == "" {
 		return CreatedImapAccount{}, errors.New("还没有探测到 Foxmail 数据目录，请先在「设置」中手动填写 Foxmail 数据目录")
 	}
-	loginEmail := WindowsImapLoginEmail(accountName)
 	storageDir := filepath.Join(root, AccountsDirName())
-	targetDir := filepath.Join(storageDir, loginEmail)
-	res := CreatedImapAccount{AccountName: accountName, LoginEmail: loginEmail, Dir: targetDir}
+	targetDir := filepath.Join(storageDir, accountName)
+	res := CreatedImapAccount{AccountName: accountName, Dir: targetDir}
 	if _, err := os.Stat(targetDir); err == nil {
 		return res, ErrFoxmailAccountExists
 	}
-	if ListRegistered(root)[strings.ToLower(loginEmail)] {
+	if ListRegistered(root)[strings.ToLower(accountName)] {
 		return res, ErrFoxmailAccountExists
 	}
-	_, cfg, htb, rec, err := buildWinTemplateFiles(accountName, port)
+	loginEmail, cfg, htb, rec, err := buildWinTemplateFiles(accountName, port)
 	if err != nil {
 		return res, err
 	}
+	res.LoginEmail = loginEmail
 	gid, err := newWinGID()
 	if err != nil {
 		return res, err
@@ -281,7 +295,10 @@ func CreateWindowsImapAccount(root, accountName string, port int) (CreatedImapAc
 	if err := os.WriteFile(filepath.Join(targetDir, "FMStorage.gid"), []byte(gid), 0o644); err != nil {
 		return res, fmt.Errorf("写入 FMStorage.gid 失败：%w", err)
 	}
-	ok, note := RegisterAccount(root, loginEmail)
+	if err := writeWindowsGeneratedMarker(targetDir, accountName); err != nil {
+		return res, err
+	}
+	ok, note := RegisterAccount(root, accountName)
 	if !ok {
 		if strings.Contains(note, "已经有了") {
 			return res, ErrFoxmailAccountExists
@@ -292,8 +309,76 @@ func CreateWindowsImapAccount(root, accountName string, port int) (CreatedImapAc
 	return res, nil
 }
 
+// IsGeneratedWindowsAccount reports whether dir is a Foxmail account directory created by this tool.
+func IsGeneratedWindowsAccount(dir string) bool {
+	if strings.TrimSpace(dir) == "" {
+		return false
+	}
+	st, err := os.Stat(filepath.Join(dir, WindowsGeneratedMarker))
+	return err == nil && !st.IsDir()
+}
+
+func writeWindowsGeneratedMarker(dir, accountName string) error {
+	data := []byte(strings.TrimSpace(accountName) + "\n")
+	if err := os.WriteFile(filepath.Join(dir, WindowsGeneratedMarker), data, 0o644); err != nil {
+		return fmt.Errorf("写入账号生成标记失败：%w", err)
+	}
+	return nil
+}
+
+func windowsAccountDir(root, name string) string {
+	return filepath.Join(root, AccountsDirName(), name)
+}
+
+func legacyWindowsAccountDir(root, name string) string {
+	return filepath.Join(root, AccountsDirName(), WindowsImapLoginEmail(name))
+}
+
+// syncWindowsGeneratedAccountDir updates display name, internal email fields (when they fit)
+// and the generated marker inside an existing generated account directory.
+func syncWindowsGeneratedAccountDir(dir, accountName string) (string, error) {
+	cfgPath := filepath.Join(dir, "Accounts", "Account.cfg")
+	cfg, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return "", fmt.Errorf("读取 Foxmail 账号显示名失败：%w", err)
+	}
+	patchedCfg, err := patchWinAccountCfgDisplay(cfg, accountName)
+	if err != nil {
+		return "", err
+	}
+	if !bytes.Equal(cfg, patchedCfg) {
+		if err := os.WriteFile(cfgPath, patchedCfg, 0o644); err != nil {
+			return "", fmt.Errorf("更新 Foxmail 账号显示名失败：%w", err)
+		}
+	}
+	recPath := filepath.Join(dir, "Accounts", "Account.rec0")
+	rec, err := os.ReadFile(recPath)
+	if err != nil {
+		return "", fmt.Errorf("读取 Foxmail 账号配置失败：%w", err)
+	}
+	loginEmail := accountEmailFromRec0(rec)
+	rewritten, rewriteErr := rewriteWindowsRec0Email(rec, accountName)
+	if rewriteErr == nil {
+		if !bytes.Equal(rec, rewritten) {
+			if err := os.WriteFile(recPath, rewritten, 0o644); err != nil {
+				return "", fmt.Errorf("更新 Foxmail 账号邮箱字段失败：%w", err)
+			}
+		}
+		loginEmail = accountName
+	} else if errors.Is(rewriteErr, ErrWindowsEmailTooLong) {
+		if loginEmail == "" {
+			loginEmail = WindowsImapLoginEmail(accountName)
+		}
+	} else {
+		return "", fmt.Errorf("更新 Foxmail 账号邮箱字段失败：%w", rewriteErr)
+	}
+	if err := writeWindowsGeneratedMarker(dir, accountName); err != nil {
+		return "", err
+	}
+	return loginEmail, nil
+}
+
 // UpdateWindowsAccountDisplay updates the Foxmail account tree display name for an existing generated account.
-// The internal Account.rec0 login email remains the fixed-length alias; only Account.cfg display text changes.
 func UpdateWindowsAccountDisplay(root, accountName string) error {
 	if !IsWindows {
 		return errors.New("仅 Windows 支持更新 Foxmail 账号显示名")
@@ -306,8 +391,15 @@ func UpdateWindowsAccountDisplay(root, accountName string) error {
 	if root == "" {
 		return errors.New("还没有探测到 Foxmail 数据目录，请先在「设置」中手动填写 Foxmail 数据目录")
 	}
-	loginEmail := WindowsImapLoginEmail(accountName)
-	cfgPath := filepath.Join(root, AccountsDirName(), loginEmail, "Accounts", "Account.cfg")
+	cfgPath := filepath.Join(windowsAccountDir(root, accountName), "Accounts", "Account.cfg")
+	if _, err := os.Stat(cfgPath); err != nil {
+		legacyCfg := filepath.Join(legacyWindowsAccountDir(root, accountName), "Accounts", "Account.cfg")
+		if _, legacyErr := os.Stat(legacyCfg); legacyErr == nil {
+			cfgPath = legacyCfg
+		} else {
+			return fmt.Errorf("读取 Foxmail 账号显示名失败：%w", err)
+		}
+	}
 	cfg, err := os.ReadFile(cfgPath)
 	if err != nil {
 		return fmt.Errorf("读取 Foxmail 账号显示名失败：%w", err)
@@ -323,4 +415,75 @@ func UpdateWindowsAccountDisplay(root, accountName string) error {
 		return fmt.Errorf("更新 Foxmail 账号显示名失败：%w", err)
 	}
 	return nil
+}
+
+// SyncWindowsAccount synchronizes an existing generated account at Storage/<original email>.
+func SyncWindowsAccount(root, accountName string) (string, error) {
+	if !IsWindows {
+		return "", errors.New("仅 Windows 支持更新 Foxmail 本地 IMAP 账号")
+	}
+	accountName, err := SafeAccountName(accountName)
+	if err != nil {
+		return "", err
+	}
+	root = strings.TrimSpace(root)
+	if root == "" {
+		return "", errors.New("还没有探测到 Foxmail 数据目录，请先在「设置」中手动填写 Foxmail 数据目录")
+	}
+	dir := windowsAccountDir(root, accountName)
+	if !IsGeneratedWindowsAccount(dir) {
+		return "", ErrFoxmailAccountExists
+	}
+	return syncWindowsGeneratedAccountDir(dir, accountName)
+}
+
+// MigrateWindowsAliasAccount moves a legacy Storage/<alias> account to Storage/<original email>,
+// rewrites its internal fields when possible and replaces its FMStorage.list entry.
+func MigrateWindowsAliasAccount(root, accountName string) (string, error) {
+	if !IsWindows {
+		return "", errors.New("仅 Windows 支持迁移 Foxmail 本地 IMAP 账号")
+	}
+	accountName, err := SafeAccountName(accountName)
+	if err != nil {
+		return "", err
+	}
+	root = strings.TrimSpace(root)
+	if root == "" {
+		return "", errors.New("还没有探测到 Foxmail 数据目录，请先在「设置」中手动填写 Foxmail 数据目录")
+	}
+	target := windowsAccountDir(root, accountName)
+	legacy := legacyWindowsAccountDir(root, accountName)
+	if _, err := os.Stat(target); err == nil {
+		return "", ErrFoxmailAccountExists
+	}
+	if st, err := os.Stat(legacy); err != nil || !st.IsDir() {
+		return "", errors.New("未找到旧别名账号目录")
+	}
+	registered := ListRegistered(root)
+	if registered[strings.ToLower(accountName)] {
+		return "", ErrFoxmailAccountExists
+	}
+	loginEmail, err := syncWindowsGeneratedAccountDir(legacy, accountName)
+	if err != nil {
+		return "", err
+	}
+	if err := os.Rename(legacy, target); err != nil {
+		return "", fmt.Errorf("迁移 Foxmail 账号目录失败：%w", err)
+	}
+	alias := WindowsImapLoginEmail(accountName)
+	if registered[strings.ToLower(alias)] {
+		if ok, note := ReplaceRegisteredAccount(root, alias, accountName); !ok {
+			_ = os.Rename(target, legacy)
+			return "", fmt.Errorf("更新 FMStorage.list 登记失败：%s", note)
+		}
+	} else {
+		if ok, note := RegisterAccount(root, accountName); !ok {
+			_ = os.Rename(target, legacy)
+			if strings.Contains(note, "已经有了") {
+				return "", ErrFoxmailAccountExists
+			}
+			return "", fmt.Errorf("登记 FMStorage.list 失败：%s", note)
+		}
+	}
+	return loginEmail, nil
 }
