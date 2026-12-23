@@ -201,3 +201,80 @@ func TestFindProfileWindowsIngestAlias(t *testing.T) {
 		t.Fatalf("prefix fallback failed: %+v", p)
 	}
 }
+
+func TestSelectLogDeduplicatesAcrossConnections(t *testing.T) {
+	backup := t.TempDir()
+	acc := filepath.Join(backup, "multi@example.com")
+	b, err := foxmailprofile.Open(acc, "multi@example.com", []foxmailprofile.Folder{
+		{Raw: "INBOX", Display: "收件箱"},
+		{Raw: "Drafts", Display: "草稿箱"},
+		{Raw: "Other", Display: "其他"},
+	}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte("From: a@b.com\r\nTo: c@d.com\r\nSubject: dedupe\r\nDate: Mon, 21 Dec 2026 10:30:00 +0800\r\n\r\nbody\r\n")
+	if ok, err := b.AddMail("收件箱", raw); !ok || err != nil {
+		t.Fatalf("add inbox: %v %v", ok, err)
+	}
+	if ok, err := b.AddMail("其他", raw); !ok || err != nil {
+		t.Fatalf("add other: %v %v", ok, err)
+	}
+	if _, _, err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(func() string { return backup })
+	port, err := svc.Start(freePort(t), "secret")
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer svc.Stop()
+
+	open := func() (net.Conn, *bufio.Reader) {
+		conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := bufio.NewReader(conn)
+		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		if greet, err := r.ReadString('\n'); err != nil || !strings.HasPrefix(greet, "* OK") {
+			t.Fatalf("greeting: %q %v", greet, err)
+		}
+		return conn, r
+	}
+	send := func(conn net.Conn, r *bufio.Reader, tag, cmd string) {
+		if _, err := conn.Write([]byte(tag + " " + cmd + "\r\n")); err != nil {
+			t.Fatalf("write %s: %v", cmd, err)
+		}
+		if out := readUntilTagged(t, r, conn, tag); !strings.Contains(out, tag+" OK") {
+			t.Fatalf("%s failed: %s", cmd, out)
+		}
+	}
+	c1, r1 := open()
+	defer c1.Close()
+	c2, r2 := open()
+	defer c2.Close()
+	send(c1, r1, "a1", `LOGIN "multi@example.com" "secret"`)
+	send(c2, r2, "b1", `LOGIN "multi@example.com" "secret"`)
+	send(c1, r1, "a2", `SELECT "INBOX"`)
+	send(c2, r2, "b2", `SELECT "INBOX"`)
+	send(c1, r1, "a3", `SELECT "Drafts"`)
+	send(c2, r2, "b3", `SELECT "Drafts"`)
+	send(c1, r1, "a4", `SELECT "其他"`)
+	send(c2, r2, "b4", `SELECT "其他"`)
+
+	want := map[string]int{"选中 收件箱（1 封）": 1, "选中 草稿箱（0 封）": 1, "选中 Other（1 封）": 1}
+	got := map[string]int{}
+	for _, line := range svc.LogLines(0) {
+		for k := range want {
+			if strings.Contains(line, k) {
+				got[k]++
+			}
+		}
+	}
+	for k, n := range want {
+		if got[k] != n {
+			t.Fatalf("%s logged %d times, want %d: %v", k, got[k], n, svc.LogLines(0))
+		}
+	}
+}

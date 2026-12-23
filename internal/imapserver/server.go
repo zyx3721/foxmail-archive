@@ -34,6 +34,9 @@ const (
 	defaultPass   = "foxmail"
 	maxLogLines   = 300
 	capabilityStr = "IMAP4rev1 AUTH=PLAIN AUTH=LOGIN ID IDLE"
+
+	// selectLogDedupeWindow suppresses duplicate folder-select logs from Foxmail's extra sync connections.
+	selectLogDedupeWindow = 15 * time.Second
 )
 
 var specialTypes = map[int]string{1: "INBOX", 2: "Drafts", 3: "Sent Messages", 4: "Deleted Messages"}
@@ -368,6 +371,8 @@ type Service struct {
 	cacheAt   time.Time
 	conns     map[net.Conn]bool
 
+	lastSelectLog map[string]time.Time
+
 	// Emit notifies the HTTP/SSE layer about new log lines.
 	Emit func(event string)
 }
@@ -376,6 +381,7 @@ func NewService(getBackupDir func() string) *Service {
 	return &Service{
 		getBackupDir: getBackupDir, password: defaultPass,
 		profiles: map[string]*Profile{}, conns: map[net.Conn]bool{},
+		lastSelectLog: map[string]time.Time{},
 	}
 }
 
@@ -398,6 +404,35 @@ func (s *Service) log(text, client string) {
 	}
 	s.mu.Unlock()
 	s.emit()
+}
+
+// logSelect logs one folder selection per account/folder/count within a short burst.
+// Foxmail opens additional IMAP connections for non-empty folders and issues duplicate SELECTs;
+// empty folders usually trigger only the main connection, which is why they appeared once.
+func (s *Service) logSelect(profileName, folderName, label string, count int, client string) {
+	key := strings.ToLower(strings.TrimSpace(profileName)) + "\x00" + folderName + "\x00" + strconv.Itoa(count)
+	now := time.Now()
+	s.mu.Lock()
+	if s.lastSelectLog == nil {
+		s.lastSelectLog = map[string]time.Time{}
+	}
+	if last, ok := s.lastSelectLog[key]; ok && now.Sub(last) < selectLogDedupeWindow {
+		s.mu.Unlock()
+		return
+	}
+	s.lastSelectLog[key] = now
+	if len(s.lastSelectLog) > 512 {
+		for k, at := range s.lastSelectLog {
+			if now.Sub(at) >= selectLogDedupeWindow {
+				delete(s.lastSelectLog, k)
+			}
+		}
+	}
+	s.mu.Unlock()
+	if label == "" {
+		label = folderName
+	}
+	s.log(fmt.Sprintf("选中 %s（%d 封）", label, count), client)
 }
 
 func (s *Service) addStats(logins, fetched int, bytes int64, errs int) {
@@ -507,6 +542,7 @@ func (s *Service) Start(port int, password string) (int, error) {
 	s.stats = Stats{}
 	s.clients = 0
 	s.logs = nil
+	s.lastSelectLog = map[string]time.Time{}
 	s.mu.Unlock()
 	s.log(fmt.Sprintf("服务已启动，监听 127.0.0.1:%d，可用账号 %d 个", s.port, len(s.refresh(true))), "")
 	go s.acceptLoop(ln)
@@ -527,6 +563,7 @@ func (s *Service) Stop() error {
 	s.cacheAt = time.Time{}
 	s.clients = 0
 	s.port = 0
+	s.lastSelectLog = map[string]time.Time{}
 	s.mu.Unlock()
 	for _, p := range profiles {
 		p.Close()
@@ -1076,7 +1113,7 @@ func (c *connState) cmdSelect(tag string, args []token, examine bool) {
 		if label == "" {
 			label = folder.Name
 		}
-		c.svc.log(fmt.Sprintf("选中 %s（%d 封）", label, len(msgs)), c.peer)
+		c.svc.logSelect(c.profile.Name, folder.Name, label, len(msgs), c.peer)
 		c.lastSelectKey = logKey
 	}
 }
