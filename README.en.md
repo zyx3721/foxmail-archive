@@ -93,7 +93,7 @@ Foxmail Accounts and Vault Backups list local and backed-up account directories,
 | Import into Foxmail | On macOS, generate accounts under `Profiles/` and restart Foxmail; on Windows download the Windows package or use Ingest into Foxmail |
 | Batch archive | Paste a list of mailboxes with a shared password; per-line passwords, deduplication and per-line skip reasons; mailboxes run one at a time |
 | Mail browsing / search | Browse archived mail in an expandable original folder tree, preview bodies and attachments (images fit the pane width and can be clicked to zoom); real-time full-text search within the current mailbox plus conditional search across all archived mailboxes |
-| Vault collection | Pull a whole mailbox from IMAP into a Foxmail account directory; folder statistics first, then download; per-account and per-folder progress; resume after interruption |
+| Vault collection | Pull a whole mailbox from IMAP into a Foxmail account directory; folder statistics first, then download; per-account and per-folder progress; resume after interruption, per-account or all-account resume and elapsed time |
 | Foxmail accounts / Vault | Scan Foxmail data directories and the vault; archive, restore, rename, delete, reveal and copy command; Windows maintains `FMStorage.list` byte-for-byte |
 | Ingest into Foxmail | Built-in read-only IMAP server (default `127.0.0.1:143`) and automatic batch ingest: macOS copies accounts directly into `Profiles/`; Windows uses the built-in template to create non-SSL local accounts and lets Foxmail receive mail automatically; manual mode lets Foxmail create an IMAP account; the read-only service never modifies the vault |
 | Operation log / Settings | History of collect, archive, restore, delete and rename, with search, time/action filters, detail JSON, XLSX / XLS / CSV / TXT export and clear; configure archive directory, archive roots (auto-scan and register external zips in `catalog.db`), vault directory and Foxmail data directory |
@@ -168,7 +168,7 @@ flowchart TB
    - shared progress is flushed to SQLite every 1.5 seconds and pushed over SSE
 3. After downloads finish, the work directory receives `归档结构.json`, `邮件清单.csv` and the import guide, then is zipped and removed. On success the flat package and search index are built asynchronously.
 4. Cancelling a task packs downloaded messages into `*_已取消.zip`; failures keep the work directory for retry; retrying a completed task with missing messages first extracts the old zip and re-fetches only missing UIDs.
-5. Vault collection also runs one account at a time: writes into `.collect-<mailbox>.partial`, then renames on success; interruption keeps the temporary directory and later runs resume from the maximum `mail_uid` in `mail_box_info`.
+5. Vault collection also runs one account at a time: writes into `.collect-<mailbox>.partial`, then renames on success; interruption keeps the temporary directory and later runs resume from the maximum `mail_uid` in `mail_box_info`; after stopping, click Resume on an account card or Resume All on the job to continue after re-entering the password.
 6. Foxmail for Mac account directories are produced by `foxmailprofile`: schema comes from a local template profile when available, otherwise the built-in schema; messages are stored at `Mail/(mailid>>5 &31)/(mailid &31)/<mailid>.mail`.
 7. Ingest into Foxmail supports selecting/selecting all accounts for automatic batch ingest:
    - macOS: copy backup directories directly into Foxmail `Profiles/` and restart Foxmail.

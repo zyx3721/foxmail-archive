@@ -35,12 +35,24 @@ type CollectAccount struct {
 	Email        string          `json:"email"`
 	Status       string          `json:"status"` // waiting / running / success / fail / cancelled
 	Error        string          `json:"error,omitempty"`
+	Resumable    bool            `json:"resumable"`
 	Mails        int             `json:"mails"`
 	Bytes        int64           `json:"bytes"`
 	Failed       int             `json:"failed"`
 	FoldersTotal int             `json:"folders_total"`
 	FoldersDone  int             `json:"folders_done"`
 	Folders      []CollectFolder `json:"folders"`
+}
+
+// isResumableCollectError reports whether a failed account can be retried safely.
+// Existing target directories and missing backup settings block resuming.
+func isResumableCollectError(msg string) bool {
+	for _, blocked := range []string{"已经有同名目录", "目标目录已存在", "未设置备份库目录", "建不了备份库目录"} {
+		if strings.Contains(msg, blocked) {
+			return false
+		}
+	}
+	return true
 }
 
 type CollectJob struct {
@@ -229,6 +241,7 @@ func (s *Service) runCollect(job *CollectJob) {
 			for _, a := range j.Accounts {
 				a.Status = "fail"
 				a.Error = "未设置备份库目录"
+				a.Resumable = false
 			}
 		})
 		s.finishJob(job)
@@ -239,6 +252,11 @@ func (s *Service) runCollect(job *CollectJob) {
 			j.Error = "建不了备份库目录：" + err.Error()
 			j.Status = "fail"
 			j.Finished = time.Now().Format("2006-01-02 15:04:05")
+			for _, a := range j.Accounts {
+				a.Status = "fail"
+				a.Error = "建不了备份库目录"
+				a.Resumable = false
+			}
 		})
 		s.finishJob(job)
 		return
@@ -250,6 +268,7 @@ func (s *Service) runCollect(job *CollectJob) {
 					if a.Status == "waiting" {
 						a.Status = "cancelled"
 						a.Error = "任务已停止"
+						a.Resumable = true
 					}
 				}
 			})
@@ -363,10 +382,12 @@ func (s *Service) processAccount(job *CollectJob, idx int, acc *CollectAccount, 
 	tempDir := filepath.Join(backupDir, ".collect-"+safe+".partial")
 
 	fail := func(msg string) {
+		resumable := isResumableCollectError(msg)
 		s.mutate(func(j *CollectJob) {
 			a := j.Accounts[idx]
 			a.Status = "fail"
 			a.Error = msg
+			a.Resumable = resumable
 		})
 		a := AccountInfoOfCopy(acc)
 		s.accountEvent(a, map[string]any{"error": msg})
@@ -676,6 +697,7 @@ func (s *Service) processAccount(job *CollectJob, idx int, acc *CollectAccount, 
 			a := j.Accounts[idx]
 			a.Status = "cancelled"
 			a.Error = "已停止（已采部分保留，可再次采集继续）"
+			a.Resumable = true
 		})
 		s.accountEvent(acc, map[string]any{"cancelled": true})
 		return
@@ -685,6 +707,7 @@ func (s *Service) processAccount(job *CollectJob, idx int, acc *CollectAccount, 
 			a := j.Accounts[idx]
 			a.Status = "fail"
 			a.Error = fatalErr + "（已采部分保留，可再次采集继续）"
+			a.Resumable = true
 		})
 		s.accountEvent(acc, map[string]any{"error": fatalErr})
 		return
@@ -703,6 +726,7 @@ func (s *Service) processAccount(job *CollectJob, idx int, acc *CollectAccount, 
 		a := j.Accounts[idx]
 		a.Status = "success"
 		a.Error = ""
+		a.Resumable = false
 		a.Mails = written
 		a.FoldersTotal = boxCount
 		a.FoldersDone = boxCount

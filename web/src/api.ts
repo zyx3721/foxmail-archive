@@ -200,6 +200,7 @@ export interface CollectAccount {
   email: string;
   status: string;
   error?: string;
+  resumable?: boolean;
   mails: number;
   bytes: number;
   failed: number;

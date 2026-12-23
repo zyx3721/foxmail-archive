@@ -84,4 +84,64 @@ func TestCollectEndToEnd(t *testing.T) {
 	if view2.Status != "fail" || len(view2.Accounts) != 1 || view2.Accounts[0].Status != "fail" {
 		t.Fatalf("duplicate collect should fail: %+v", view2)
 	}
+	if view2.Accounts[0].Resumable {
+		t.Fatalf("duplicate directory failure should not be resumable: %+v", view2.Accounts[0])
+	}
+}
+
+func TestCollectResumableFlags(t *testing.T) {
+	cases := []struct {
+		msg  string
+		want bool
+	}{
+		{"备份库里已经有同名目录「a@example.com」，先改名或删除旧的再采", false},
+		{"目标目录已存在，无法落盘", false},
+		{"未设置备份库目录", false},
+		{"建不了备份库目录：permission denied", false},
+		{"连接 IMAP 失败：dial tcp: refused", true},
+		{"登录被拒绝：密码错误", true},
+		{"下载 INBOX 失败：timeout", true},
+	}
+	for _, tc := range cases {
+		if got := isResumableCollectError(tc.msg); got != tc.want {
+			t.Errorf("isResumableCollectError(%q) = %v, want %v", tc.msg, got, tc.want)
+		}
+	}
+
+	base := t.TempDir()
+	cfg := &config.Config{
+		AppDir: base, DataDir: filepath.Join(base, "data"), VaultPath: filepath.Join(base, "data", "vault.json"),
+		TmpDir: filepath.Join(base, "tmp"), DefaultArchiveDir: filepath.Join(base, "archive"),
+	}
+	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	vc := cfg.LoadVault()
+	vc.BackupDir = filepath.Join(base, "backup")
+	if err := cfg.SaveVault(vc); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(cfg, nil)
+	job := &CollectJob{
+		ID: "cancelled-job", Status: "running",
+		Accounts: []*CollectAccount{{Email: "a@example.com", Status: "waiting", Folders: []CollectFolder{}}},
+		cancel:   make(chan struct{}), done: make(chan struct{}),
+	}
+	svc.jobMu.Lock()
+	svc.job = job
+	svc.recentJobs = []*CollectJob{job}
+	svc.jobMu.Unlock()
+	job.cancelReq()
+	svc.runCollect(job)
+
+	svc.jobMu.Lock()
+	view := svc.viewOfLocked(job)
+	svc.jobMu.Unlock()
+	if view.Status != "cancelled" || len(view.Accounts) != 1 {
+		t.Fatalf("cancelled job view: %+v", view)
+	}
+	acc := view.Accounts[0]
+	if acc.Status != "cancelled" || !acc.Resumable {
+		t.Fatalf("cancelled account should be resumable: %+v", acc)
+	}
 }

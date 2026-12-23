@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, CollectAccount, CollectStatus, fmtSize } from '../api';
+import { api, CollectAccount, CollectJob, CollectStatus, fmtDuration, fmtSize } from '../api';
 import {
   Badge,
   Button,
@@ -8,6 +8,7 @@ import {
   Empty,
   Field,
   Input,
+  Modal,
   ProgressBar,
   statusTone,
   Textarea,
@@ -34,6 +35,14 @@ function accountPercent(a: CollectAccount): number {
   return 0;
 }
 
+function collectElapsedSeconds(job: CollectJob): number | null {
+  if (!job.started || !job.finished) return null;
+  const start = new Date(job.started.replace(' ', 'T')).getTime();
+  const end = new Date(job.finished.replace(' ', 'T')).getTime();
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  return Math.max(0, Math.round((end - start) / 1000));
+}
+
 export default function VaultCollectPage() {
   const { toast } = useToast();
   const qc = useQueryClient();
@@ -42,6 +51,10 @@ export default function VaultCollectPage() {
   const [host, setHost] = useState('imap.exmail.qq.com');
   const [port, setPort] = useState(993);
   const [restart, setRestart] = useState(false);
+  const [resumeTarget, setResumeTarget] = useState<{ job: CollectJob; emails: string[] } | null>(
+    null
+  );
+  const [resumePassword, setResumePassword] = useState('');
 
   const statusQ = useQuery({
     queryKey: ['collectStatus'],
@@ -75,6 +88,41 @@ export default function VaultCollectPage() {
     onSuccess: () => toast('已发送停止请求，已采部分会保留', 'ok'),
     onError: (e: Error) => toast(e.message, 'err'),
   });
+
+  const openResume = (target: { job: CollectJob; emails: string[] }) => {
+    setResumePassword('');
+    setResumeTarget(target);
+  };
+  const closeResume = () => {
+    setResumeTarget(null);
+    setResumePassword('');
+  };
+  const resumeMut = useMutation({
+    mutationFn: () => {
+      if (!resumeTarget) throw new Error('没有可继续采集的邮箱');
+      return api('/vault/collect', {
+        body: {
+          emails: resumeTarget.emails,
+          password: resumePassword,
+          host: resumeTarget.job.host,
+          port: resumeTarget.job.port,
+          restart: false,
+        },
+      });
+    },
+    onSuccess: () => {
+      toast(`已提交继续采集任务（${resumeTarget?.emails.length || 0} 个邮箱）`, 'ok');
+      closeResume();
+      qc.invalidateQueries({ queryKey: ['collectStatus'] });
+    },
+    onError: (e: Error) => toast(e.message, 'err'),
+  });
+
+  const elapsed = job ? collectElapsedSeconds(job) : null;
+  const canResume = !!job && job.status !== 'running';
+  const resumableEmails = canResume
+    ? (job.accounts || []).filter(a => a.resumable).map(a => a.email)
+    : [];
 
   return (
     <div className="space-y-4">
@@ -157,7 +205,16 @@ export default function VaultCollectPage() {
         title="任务进度"
         extra={
           job ? (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {resumableEmails.length > 0 && (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => openResume({ job, emails: resumableEmails })}
+                >
+                  全部继续采集（{resumableEmails.length}）
+                </Button>
+              )}
               <Badge tone={statusTone(job.status)}>
                 {ACCOUNT_STATUS[job.status] || job.status}
               </Badge>
@@ -171,7 +228,8 @@ export default function VaultCollectPage() {
           <div className="space-y-3">
             <div className="text-xs text-fg-muted">
               开始 {job.started}
-              {job.finished ? ` · 结束 ${job.finished}` : ''} · {job.host}:{job.port}
+              {job.finished ? ` · 结束 ${job.finished}` : ''}
+              {elapsed !== null ? ` · 耗时 ${fmtDuration(elapsed)}` : ''} · {job.host}:{job.port}
             </div>
             {job.error && job.status !== 'partial' && (
               <div className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-xs leading-relaxed text-red-700 dark:text-red-300">
@@ -198,7 +256,18 @@ export default function VaultCollectPage() {
                         </span>
                         {a.failed > 0 && <Badge tone="amber">{a.failed} 封失败</Badge>}
                       </div>
-                      <span className="text-xs font-medium text-fg-muted">{pct.toFixed(0)}%</span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-medium text-fg-muted">{pct.toFixed(0)}%</span>
+                        {canResume && a.resumable && (
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onClick={() => openResume({ job, emails: [a.email] })}
+                          >
+                            继续采集
+                          </Button>
+                        )}
+                      </div>
                     </div>
                     <div className="mt-2">
                       <ProgressBar
@@ -253,6 +322,54 @@ export default function VaultCollectPage() {
           </div>
         )}
       </Card>
+
+      <Modal
+        open={!!resumeTarget}
+        title={
+          resumeTarget && resumeTarget.emails.length > 1
+            ? `全部继续采集（${resumeTarget.emails.length} 个邮箱）`
+            : `继续采集 · ${resumeTarget?.emails[0] || ''}`
+        }
+        onClose={closeResume}
+        footer={
+          <>
+            <Button onClick={closeResume}>取消</Button>
+            <Button
+              variant="primary"
+              disabled={!resumePassword || resumeMut.isPending}
+              onClick={() => resumeMut.mutate()}
+            >
+              {resumeMut.isPending ? '提交中…' : '开始继续采集'}
+            </Button>
+          </>
+        }
+      >
+        <p className="mb-3 text-sm leading-relaxed text-fg-secondary">
+          出于安全考虑，邮箱密码不会保存。继续采集需要重新输入密码；已采部分会自动跳过，从断点继续抓取。
+        </p>
+        {resumeTarget && resumeTarget.emails.length > 1 && (
+          <div className="mb-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 p-2.5 text-xs leading-relaxed text-fg-secondary">
+            {resumeTarget.emails.join('、')}
+          </div>
+        )}
+        {resumeTarget && (
+          <div className="mb-3 text-xs text-fg-muted">
+            服务器：{resumeTarget.job.host}:{resumeTarget.job.port}
+          </div>
+        )}
+        <Field label="统一密码 / 客户端授权码">
+          <Input
+            type="password"
+            value={resumePassword}
+            onChange={e => setResumePassword(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Enter' && resumePassword && !resumeMut.isPending) resumeMut.mutate();
+            }}
+            autoComplete="off"
+            autoFocus
+          />
+        </Field>
+      </Modal>
     </div>
   );
 }
