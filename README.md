@@ -295,7 +295,7 @@ GO_BIN=/path/to/go1.20.14/bin/go VERSION=1.0.0 bash scripts/build-mac.sh
 - 邮箱密码 / 授权码只在 HTTP 请求与任务运行期间存在于内存：不写入数据库、归档 zip、日志、`vault.json` 或 Foxmail 配置；任务完成、失败、取消后即丢弃。
 - 备份库中如有 Windows 版 Foxmail 账号目录，`Account.rec0` 可能保存明文 / 近似明文口令；备份库请按敏感数据保管，离职账号归档后建议重置密码。
 - 只读 IMAP 灌入服务不修改备份库与 Foxmail 数据目录，所有写类 IMAP 命令均被拒绝。
-  - Windows「自动批量灌入」会退出 Foxmail 后新建本地 IMAP 账号目录并登记 `FMStorage.list`（只新增不覆盖已有真实账号）；旧版本别名账号自动迁移为原邮箱目录与登记。
+  - Windows「自动批量灌入」会退出 Foxmail 后新建本地 IMAP 账号目录并登记 `FMStorage.list`（只新增不覆盖已有真实账号）；旧版本别名账号自动迁移为原邮箱目录与登记；打开 Foxmail 前自动将新账号设为当前活动账号，启动后自动加载收件箱（其他文件夹由 Foxmail 按需加载）。
   - macOS 自动批量灌入会复制所选备份目录到 `Profiles/`。
 - 不提供“回写 IMAP”能力：归档与备份始终不向邮箱服务器写入邮件。
 - 所有日志与错误提示均不输出密码字段；点击“继续”时必须重新输入邮箱密码。

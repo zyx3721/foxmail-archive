@@ -270,3 +270,39 @@ func TestMigrateWindowsAliasAccount(t *testing.T) {
 		t.Fatalf("migrated Account field = %q, want %q", got, name)
 	}
 }
+
+func TestActivateFoxmailAccount(t *testing.T) {
+	if !IsWindows {
+		t.Skip("Windows-only Foxmail activation")
+	}
+	root := t.TempDir()
+	account := "active@sunline.cn"
+	if err := os.MkdirAll(filepath.Join(root, "Storage", account), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gid := "E3541FD5-BAAA-4F61-BF07-8C419243D4CE"
+	if err := os.WriteFile(filepath.Join(root, "Storage", account, "FMStorage.gid"), []byte(gid), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	iniDir := filepath.Join(root, "Global", "Config")
+	if err := os.MkdirAll(iniDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := "Another=1\r\nActiveAccNodeId={11111111-2222-3333-4444-555555555555}:00000003\r\nTail=1\r\n"
+	iniPath := filepath.Join(iniDir, "System.ini")
+	raw := append([]byte{0xef, 0xbb, 0xbf}, []byte(old)...)
+	if err := os.WriteFile(iniPath, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ActivateFoxmailAccount(root, account); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(iniPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "Another=1\r\nActiveAccNodeId={E3541FD5-BAAA-4F61-BF07-8C419243D4CE}:00000003\r\nTail=1\r\n"
+	if string(got) != string(append([]byte{0xef, 0xbb, 0xbf}, []byte(want)...)) {
+		t.Fatalf("unexpected System.ini: %q", string(got))
+	}
+}

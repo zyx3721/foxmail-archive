@@ -295,7 +295,7 @@ GO_BIN=/path/to/go1.20.14/bin/go VERSION=1.0.0 bash scripts/build-mac.sh
 - Mailbox passwords / app passwords exist only in memory during the request and task lifetime: they are never written to databases, archive zips, logs, `vault.json` or Foxmail configuration; they are dropped when tasks finish, fail or are cancelled.
 - Vault directories containing Windows Foxmail accounts may include plaintext / near-plaintext credentials in `Account.rec0`; treat the vault as sensitive data and reset passwords after archiving offboarding accounts.
 - The read-only IMAP ingest service neither modifies the vault nor Foxmail's data directory; every mutating IMAP command is rejected.
-  - Windows automatic batch ingest quits Foxmail, creates local IMAP account directories and registers them in `FMStorage.list` under the original email (create-only, never overwrite real accounts); legacy alias accounts are migrated automatically.
+  - Windows automatic batch ingest quits Foxmail, creates local IMAP account directories and registers them in `FMStorage.list` under the original email (create-only, never overwrite real accounts); legacy alias accounts are migrated automatically; before opening Foxmail the new account is set as the active account so its inbox loads automatically (other folders remain on-demand).
   - macOS automatic batch ingest copies selected backup directories into `Profiles/`.
 - There is no "write back to IMAP" feature: archiving and backup never write messages to a mailbox server.
 - Logs and error messages never include password fields; continuing a task requires entering the mailbox password again.

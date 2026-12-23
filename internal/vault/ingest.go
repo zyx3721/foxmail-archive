@@ -235,6 +235,7 @@ func (s *Service) BatchIngestWindows(accounts []string, port int) (*IngestReport
 		pending = append(pending, planItem{idx: i, name: name})
 	}
 	changed := false
+	activeAccount := ""
 	if len(pending) > 0 || len(repairs) > 0 || len(migrations) > 0 {
 		if err := foxmailenv.EnsureStopped(); err != nil {
 			return nil, fmt.Errorf("退出 Foxmail 失败：%w", err)
@@ -255,6 +256,7 @@ func (s *Service) BatchIngestWindows(accounts []string, port int) (*IngestReport
 			item.Dir = filepath.Join(storageDir, p.name)
 			item.Message = "已将旧别名账号目录与登记表迁移为原始邮箱名"
 			changed = true
+			activeAccount = p.name
 		}
 		for _, p := range repairs {
 			item := &report.Items[p.idx]
@@ -284,11 +286,17 @@ func (s *Service) BatchIngestWindows(accounts []string, port int) (*IngestReport
 			item.Dir = created.Dir
 			item.Message = fmt.Sprintf("已创建 Foxmail 账号，将通过 127.0.0.1:%d 收取", port)
 			changed = true
+			activeAccount = p.name
 		}
 	}
 	report.fillCounts()
 	if changed {
 		s.notify("vault-changed")
+		if activeAccount != "" && foxmailenv.IsWindows {
+			if err := foxmailenv.ActivateFoxmailAccount(root, activeAccount); err != nil && s.logger != nil {
+				s.logger.Warnf("切换 Foxmail 活动账号失败（打开后需手动选择新账号）：%v", err)
+			}
+		}
 		if err := foxmailenv.OpenFoxmail(root); err != nil {
 			report.OpenError = "账号已创建，但打开 Foxmail 失败：" + err.Error()
 		} else {
