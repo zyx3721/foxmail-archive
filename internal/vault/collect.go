@@ -18,7 +18,7 @@ import (
 
 const (
 	collectBatchBytes = 8 * 1024 * 1024
-	collectBatchMax   = 25
+	collectBatchMax   = 200
 	collectKeepJobs   = 20
 )
 

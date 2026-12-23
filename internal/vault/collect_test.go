@@ -525,6 +525,37 @@ func TestCollectRestoreAfterRestartAndResume(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(backup, "zhangsan@example.com")); err != nil {
 		t.Fatalf("missing final account dir: %v", err)
 	}
+	// Completed jobs are not restored after another restart.
+	svc3 := New(cfg, nil)
+	if re, _ := svc3.CollectStatus()["recent"].([]CollectJobView); len(re) != 0 {
+		t.Fatalf("completed job should not be restored: %+v", re)
+	}
+}
+
+func TestCollectPersistSkipsCompletedJobs(t *testing.T) {
+	cfg, _ := newCollectTestConfig(t)
+	svc1 := New(cfg, nil)
+	successJob := &CollectJob{
+		ID: "done-1", Status: "success", Started: "2026-12-23 12:00:00", Host: "imap.exmail.qq.com", Port: 993,
+		Accounts: []*CollectAccount{{Email: "done@example.com", Status: "success", Mails: 3, Folders: []CollectFolder{}}},
+		cancel:   make(chan struct{}), done: make(chan struct{}),
+	}
+	stoppedJob := &CollectJob{
+		ID: "stopped-1", Status: "cancelled", Started: "2026-12-23 12:01:00", Host: "imap.exmail.qq.com", Port: 993,
+		Accounts: []*CollectAccount{{Email: "stopped@example.com", Status: "cancelled", Resumable: true, Error: "任务已停止", Folders: []CollectFolder{}}},
+		cancel:   make(chan struct{}), done: make(chan struct{}),
+	}
+	svc1.jobMu.Lock()
+	svc1.recentJobs = []*CollectJob{successJob, stoppedJob}
+	svc1.job = stoppedJob
+	svc1.saveCollectJobsLocked(true)
+	svc1.jobMu.Unlock()
+
+	svc2 := New(cfg, nil)
+	recent, _ := svc2.CollectStatus()["recent"].([]CollectJobView)
+	if len(recent) != 1 || recent[0].ID != "stopped-1" {
+		t.Fatalf("only unfinished jobs should persist, got %+v", recent)
+	}
 }
 
 func TestCollectRestoreOrphanPartialDir(t *testing.T) {
@@ -687,7 +718,7 @@ func TestDeleteCollectAccountAndBusyGuard(t *testing.T) {
 
 func TestCollectParallelWorkers(t *testing.T) {
 	var mails []imapstub.Mail
-	for i := 1; i <= 60; i++ {
+	for i := 1; i <= 220; i++ {
 		raw := []byte(fmt.Sprintf("From: A <a@b.com>\r\nTo: c@d.com\r\nSubject: parallel %d\r\nDate: Mon, 21 Dec 2026 10:30:00 +0800\r\nMessage-ID: <p%d@x>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nbody %d\r\n", i, i, i))
 		mails = append(mails, imapstub.Mail{
 			UID: uint32(i), Raw: raw,
@@ -710,7 +741,7 @@ func TestCollectParallelWorkers(t *testing.T) {
 		t.Fatalf("start: %v", err)
 	}
 	done := waitCollectJob(t, svc, started.ID)
-	if done.Status != "success" || len(done.Accounts) != 1 || done.Accounts[0].Mails != 60 {
+	if done.Status != "success" || len(done.Accounts) != 1 || done.Accounts[0].Mails != 220 {
 		t.Fatalf("parallel collect result: %+v", done)
 	}
 	if max := stub.MaxConcurrency(); max < 2 {

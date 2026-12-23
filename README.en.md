@@ -171,7 +171,7 @@ flowchart TB
 5. Vault collection mechanics:
    - Each job runs its accounts one at a time while multiple jobs may run concurrently, and the same mailbox is never executed by two running jobs at once.
    - Writes into `.collect-<mailbox>.partial`, then renames on success; a single account downloads queued batches over `MAIL_WORKERS` (1–8, default 4) IMAP connections in parallel while Foxmail index writes stay serialized; each written message commits the temporary account database transaction, so interruption keeps committed progress.
-   - Job state is saved to `data/collect_jobs.json` (without passwords); after a service restart recent jobs are restored, committed progress is read from `.partial` directories, and unfinished accounts become resumable.
+   - Job state is saved to `data/collect_jobs.json` (without passwords); only unfinished/interrupted jobs are kept and completed jobs are not written, so after a service restart only unfinished jobs are restored, committed progress is read from `.partial` directories, and unfinished accounts become resumable.
    - After stopping, click Resume on an account card or Resume All on the job to continue in the original job after re-entering the password; no new job is created.
    - After stopping or restoring an interrupted job on startup, the job card shows Delete All and resumable account cards show Delete; confirming removes the job/account record and cleans the matching `.collect-<mailbox>.partial` directory while completed backup accounts stay untouched.
 6. Foxmail for Mac account directories are produced by `foxmailprofile`: schema comes from a local template profile when available, otherwise the built-in schema; messages are stored at `Mail/(mailid>>5 &31)/(mailid &31)/<mailid>.mail`.
@@ -186,7 +186,7 @@ flowchart TB
 | Parameter | Value |
 | --- | --- |
 | Connections | `MAIL_WORKERS` 1–8, default 4, shared by archive tasks and vault collection; on `Too many simultaneous connections` falls back to a single connection |
-| Batch planning | At most 8 MB / 200 messages per batch (vault collection: 8 MB / 25 messages) |
+| Batch planning | At most 8 MB / 200 messages per batch (same for archive tasks and vault collection) |
 | Retry and backoff | Single message retried up to 5 times, batch 3 times, reconnect up to 3 times with 1–8 s delays |
 | Circuit breaker | 30 consecutive failed messages on a worker stops the task and suggests continuing |
 | Completion | Failure ratio ≤ 2% counts as complete, while failure count is still displayed ("N messages missing") |

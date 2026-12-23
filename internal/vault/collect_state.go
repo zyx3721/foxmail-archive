@@ -66,6 +66,10 @@ func (s *Service) saveCollectJobsLocked(force bool) {
 	}
 	file := collectJobsFile{Jobs: make([]CollectJobView, 0, len(s.recentJobs))}
 	for _, j := range s.recentJobs {
+		// Completed jobs are intentionally not persisted: after restart only unfinished/interrupted work remains.
+		if j.Status == "success" {
+			continue
+		}
 		file.Jobs = append(file.Jobs, s.viewOfLocked(j))
 	}
 	data, err := json.MarshalIndent(file, "", "  ")
@@ -137,6 +141,12 @@ func (s *Service) restoreCollectJobs() {
 	restored := make([]*CollectJob, 0, len(file.Jobs))
 	knownSafes := map[string]bool{}
 	for _, v := range file.Jobs {
+		if v.Status == "success" {
+			for _, a := range v.Accounts {
+				knownSafes[foxmailprofile.SafeDirName(a.Email)] = true
+			}
+			continue
+		}
 		j := collectJobFromView(v)
 		interrupted := false
 		for _, a := range j.Accounts {
@@ -210,6 +220,13 @@ func (s *Service) restoreCollectJobs() {
 		}
 	}
 	if len(restored) == 0 {
+		if len(file.Jobs) > 0 {
+			s.jobMu.Lock()
+			s.recentJobs = nil
+			s.job = nil
+			s.saveCollectJobsLocked(true)
+			s.jobMu.Unlock()
+		}
 		return
 	}
 	if len(restored) > collectKeepJobs {
