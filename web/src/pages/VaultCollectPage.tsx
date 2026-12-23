@@ -231,7 +231,7 @@ export default function VaultCollectPage() {
               {job.finished ? ` · 结束 ${job.finished}` : ''}
               {elapsed !== null ? ` · 耗时 ${fmtDuration(elapsed)}` : ''} · {job.host}:{job.port}
             </div>
-            {job.error && job.status !== 'partial' && (
+            {job.error && job.status !== 'partial' && !(job.accounts || []).some(a => a.error) && (
               <div className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-xs leading-relaxed text-red-700 dark:text-red-300">
                 {job.error}
               </div>
