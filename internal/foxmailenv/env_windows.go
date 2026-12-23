@@ -418,12 +418,15 @@ func FoxmailExe(roots ...string) string {
 func OpenFoxmail(roots ...string) error {
 	exe := FoxmailExe(roots...)
 	if exe == "" {
-		return fmt.Errorf("找不到 Foxmail.exe，请在「设置」确认 Foxmail 数据目录，或手动打开 Foxmail")
+		return fmt.Errorf("打开 Foxmail 失败：找不到 Foxmail.exe，请在「设置」确认 Foxmail 数据目录，或手动打开 Foxmail")
 	}
 	// Foxmail is a GUI app; do not hide its window or use CREATE_NO_WINDOW here.
 	cmd := exec.Command(exe)
 	cmd.Dir = filepath.Dir(exe)
-	return cmd.Start()
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("打开 Foxmail 失败：%w", err)
+	}
+	return nil
 }
 
 func Reveal(path string) error {

@@ -1193,7 +1193,7 @@ func (s *Server) handleVault(w http.ResponseWriter, r *http.Request, segs []stri
 			s.ok(w, map[string]any{"quit": ok})
 		case "open":
 			if err := s.d.Vault.OpenFoxmail(); err != nil {
-				s.failErr(w, 400, fmt.Errorf("打不开 Foxmail：%w", err))
+				s.failErr(w, 400, err)
 				return
 			}
 			s.ok(w, map[string]any{})

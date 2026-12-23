@@ -177,6 +177,10 @@ function AppInner() {
         toast(res?.quit ? 'Foxmail 已退出' : 'Foxmail 当前未运行', res?.quit ? 'ok' : 'info');
       } else {
         toast('已打开 Foxmail', 'ok');
+        window.setTimeout(() => {
+          qc.invalidateQueries({ queryKey: ['vaultState'] });
+          qc.invalidateQueries({ queryKey: ['overview'] });
+        }, 1500);
       }
       qc.invalidateQueries({ queryKey: ['vaultState'] });
       qc.invalidateQueries({ queryKey: ['overview'] });
@@ -437,7 +441,7 @@ function AppInner() {
               size="md"
               variant="softSuccess"
               onClick={() => procMut.mutate('open')}
-              disabled={procMut.isPending}
+              disabled={procMut.isPending || !!vault?.running}
             >
               打开 Foxmail
             </Button>

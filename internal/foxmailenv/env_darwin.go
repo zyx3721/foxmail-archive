@@ -3,9 +3,11 @@
 package foxmailenv
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -51,7 +53,14 @@ func FoxmailExe(_ ...string) string {
 }
 
 func OpenFoxmail(_ ...string) error {
-	return exec.Command("open", "-a", "Foxmail").Start()
+	out, err := exec.Command("open", "-a", "Foxmail").CombinedOutput()
+	if err != nil {
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			return fmt.Errorf("打开 Foxmail 失败：%s", msg)
+		}
+		return fmt.Errorf("打开 Foxmail 失败：%w", err)
+	}
+	return nil
 }
 
 func Reveal(path string) error {
