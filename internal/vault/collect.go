@@ -835,6 +835,7 @@ func (s *Service) processAccount(job *CollectJob, idx int, acc *CollectAccount, 
 			return
 		}
 	}
+	s.InvalidatePaths(tempDir, finalDir)
 	s.mutateForce(job, func(j *CollectJob) {
 		a := j.Accounts[idx]
 		a.Status = "success"

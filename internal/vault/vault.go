@@ -47,6 +47,7 @@ type Service struct {
 	countCache map[string]countCacheEntry
 	sizeCache  map[string]sizeCacheEntry
 	sizeJobs   map[string]bool
+	sizeGen    map[string]uint64
 }
 
 func New(cfg *config.Config, logger *logx.Logger) *Service {
@@ -504,6 +505,7 @@ func (s *Service) ArchiveAccounts(dirs []string) ([]map[string]any, error) {
 		if err := foxmailenv.MovePath(it.src, it.dst); err != nil {
 			return done, fmt.Errorf("移动 %s 失败：%w（已完成的 %d 个不受影响）", it.name, err, len(done))
 		}
+		s.InvalidatePaths(it.src, it.dst)
 		// Mark the backup directory's mtime as the archive time for accounts without messages.db.
 		now := time.Now()
 		_ = os.Chtimes(it.dst, now, now)
@@ -587,6 +589,7 @@ func (s *Service) RestoreAccounts(names []string) ([]map[string]any, error) {
 		if err := foxmailenv.MovePath(it.src, it.dst); err != nil {
 			return done, fmt.Errorf("移动 %s 失败：%w（已完成的 %d 个不受影响）", it.name, err, len(done))
 		}
+		s.InvalidatePaths(it.src, it.dst)
 		reg := false
 		regNote := ""
 		if foxmailenv.IsWindows {
@@ -632,6 +635,7 @@ func (s *Service) DeleteBackups(names []string, confirm bool) ([]string, error) 
 		if err := os.RemoveAll(path); err != nil {
 			return done, fmt.Errorf("删除 %s 失败：%w", name, err)
 		}
+		s.InvalidatePaths(path)
 		mails := 0
 		if info.Mails != nil {
 			mails = *info.Mails
@@ -688,6 +692,7 @@ func (s *Service) RenameBackup(name, newName string) (string, []string, error) {
 	if !dirTime.IsZero() {
 		_ = os.Chtimes(dst, dirTime, dirTime)
 	}
+	s.InvalidatePaths(src, dst)
 	warnings := s.renameBackupWarnings(oldN, newN)
 	s.addEvent("rename", map[string]any{"dir": oldN, "new_dir": newN})
 	s.notify("vault-changed")

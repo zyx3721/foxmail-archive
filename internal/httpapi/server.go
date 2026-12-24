@@ -1008,6 +1008,13 @@ func (s *Server) handleArchive(w http.ResponseWriter, r *http.Request, segs []st
 				s.failErr(w, 400, err)
 				return
 			}
+			dirs := make([]string, 0, len(items))
+			for _, item := range items {
+				if dir, _ := item["dir"].(string); dir != "" {
+					dirs = append(dirs, dir)
+				}
+			}
+			s.d.Vault.InvalidatePaths(dirs...)
 			s.d.Vault.NotifyChanged()
 			s.ok(w, map[string]any{"items": items, "backup_dir": backupDir})
 			return
@@ -1561,6 +1568,13 @@ func (s *Server) importTasksToFoxmailWindows(ids []string) ([]map[string]any, *v
 	if err != nil {
 		return nil, nil, err
 	}
+	dirs := make([]string, 0, len(items))
+	for _, item := range items {
+		if dir, _ := item["dir"].(string); dir != "" {
+			dirs = append(dirs, dir)
+		}
+	}
+	s.d.Vault.InvalidatePaths(dirs...)
 	accounts := make([]string, 0, len(items))
 	for _, item := range items {
 		dir, _ := item["dir"].(string)

@@ -58,6 +58,12 @@ func TestCachedCountMailsRefreshesWhenDBChanges(t *testing.T) {
 	if mails == nil || *mails != 1 {
 		t.Fatalf("first count = %v, want 1", mails)
 	}
+	svc.metaMu.Lock()
+	if svc.sizeCache == nil {
+		svc.sizeCache = map[string]sizeCacheEntry{}
+	}
+	svc.sizeCache[dir] = sizeCacheEntry{size: 1234, at: time.Now(), known: true}
+	svc.metaMu.Unlock()
 	b2, err := foxmailprofile.Open(dir, "count@example.com", folders, "", true)
 	if err != nil {
 		t.Fatal(err)
@@ -71,6 +77,50 @@ func TestCachedCountMailsRefreshesWhenDBChanges(t *testing.T) {
 	mails, _, _ = svc.cachedCountMails(dir)
 	if mails == nil || *mails != 2 {
 		t.Fatalf("count after DB change = %v, want 2", mails)
+	}
+	svc.metaMu.Lock()
+	_, stillCached := svc.sizeCache[dir]
+	svc.metaMu.Unlock()
+	if stillCached {
+		t.Fatal("size cache should be invalidated when messages.db changes")
+	}
+}
+
+func TestInvalidatePathsDropsSizeCacheAndRecomputes(t *testing.T) {
+	base := t.TempDir()
+	svc, _, _ := newCacheTestService(t, base)
+	dir := filepath.Join(base, "size-dir")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.bin"), make([]byte, 64), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	svc.metaMu.Lock()
+	if svc.sizeCache == nil {
+		svc.sizeCache = map[string]sizeCacheEntry{}
+	}
+	svc.sizeCache[dir] = sizeCacheEntry{size: 9999, at: time.Now(), known: true}
+	svc.metaMu.Unlock()
+	if size, pending := svc.cachedDirSize(dir); pending || size != 9999 {
+		t.Fatalf("seeded cache = %d pending=%v, want 9999 false", size, pending)
+	}
+	svc.InvalidatePaths(dir)
+	if size, pending := svc.cachedDirSize(dir); !pending || size != 0 {
+		t.Fatalf("after invalidation = %d pending=%v, want 0 true", size, pending)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		svc.metaMu.Lock()
+		e, ok := svc.sizeCache[dir]
+		svc.metaMu.Unlock()
+		if ok && e.known && e.size == 64 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("size after invalidation not refreshed: %+v", e)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

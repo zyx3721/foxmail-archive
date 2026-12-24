@@ -12,7 +12,7 @@ import (
 
 const (
 	vaultStateTTL = 8 * time.Second
-	vaultSizeTTL  = 2 * time.Minute
+	vaultSizeTTL  = 30 * time.Second
 )
 
 type countCacheEntry struct {
@@ -50,6 +50,32 @@ func (s *Service) invalidateStateCache() {
 	s.stateCache = nil
 	s.stateCacheAt = time.Time{}
 	s.cacheMu.Unlock()
+}
+
+// InvalidatePaths drops cached size/count metadata for the given account directories
+// so moved, archived, restored or newly collected accounts show fresh sizes immediately.
+func (s *Service) InvalidatePaths(paths ...string) {
+	if s == nil || len(paths) == 0 {
+		return
+	}
+	s.metaMu.Lock()
+	for _, raw := range paths {
+		p := strings.TrimSpace(raw)
+		if p == "" {
+			continue
+		}
+		p = filepath.Clean(p)
+		delete(s.countCache, p)
+		if s.sizeCache != nil {
+			delete(s.sizeCache, p)
+		}
+		if s.sizeGen == nil {
+			s.sizeGen = map[string]uint64{}
+		}
+		s.sizeGen[p]++
+		delete(s.sizeJobs, p)
+	}
+	s.metaMu.Unlock()
 }
 
 func (s *Service) loadState() State {
@@ -257,13 +283,20 @@ func (s *Service) cachedCountMails(path string) (*int, *int, []FolderStat) {
 		return nil, nil, nil
 	}
 	stamp := fmt.Sprintf("%d:%d", st.ModTime().UnixNano(), st.Size())
+	stale := false
 	s.metaMu.Lock()
-	if e, ok := s.countCache[path]; ok && e.stamp == stamp {
-		mails, boxes, stats := cloneIntPtr(e.mails), cloneIntPtr(e.boxes), cloneFolderStats(e.stats)
-		s.metaMu.Unlock()
-		return mails, boxes, stats
+	if e, ok := s.countCache[path]; ok {
+		if e.stamp == stamp {
+			mails, boxes, stats := cloneIntPtr(e.mails), cloneIntPtr(e.boxes), cloneFolderStats(e.stats)
+			s.metaMu.Unlock()
+			return mails, boxes, stats
+		}
+		stale = true
 	}
 	s.metaMu.Unlock()
+	if stale {
+		s.InvalidatePaths(path)
+	}
 
 	mails, boxes, stats := countMails(path)
 	s.metaMu.Lock()
@@ -301,10 +334,15 @@ func (s *Service) scheduleSizeLocked(path string) {
 		return
 	}
 	s.sizeJobs[path] = true
+	gen := s.sizeGen[path]
 	go func() {
 		size := foxmailenv.DirSize(path)
 		now := time.Now()
 		s.metaMu.Lock()
+		if s.sizeGen[path] != gen {
+			s.metaMu.Unlock()
+			return
+		}
 		old, had := s.sizeCache[path]
 		if s.sizeCache == nil {
 			s.sizeCache = map[string]sizeCacheEntry{}

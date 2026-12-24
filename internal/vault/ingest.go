@@ -138,6 +138,7 @@ func (s *Service) BatchIngestMac(accounts []string) (*IngestReport, error) {
 			}
 			report.Items[i].Status = "created"
 			report.Items[i].Message = "已复制到 Foxmail Profiles"
+			s.InvalidatePaths(p.dst)
 		}
 	}
 	report.fillCounts()
@@ -285,6 +286,7 @@ func (s *Service) BatchIngestWindows(accounts []string, port int) (*IngestReport
 			item.LoginEmail = created.LoginEmail
 			item.Dir = created.Dir
 			item.Message = fmt.Sprintf("已创建 Foxmail 账号，将通过 127.0.0.1:%d 收取", port)
+			s.InvalidatePaths(created.Dir)
 			changed = true
 			activeAccount = p.name
 		}
