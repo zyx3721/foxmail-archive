@@ -1,0 +1,199 @@
+import { useEffect, useRef, useState } from 'react';
+import { apiDownload, fmtSize, SearchItem } from '../api';
+import { Badge, Button, useToast } from '../ui';
+
+function itemKey(it: SearchItem): string {
+  return `${it.task_id}|${it.id}`;
+}
+
+export interface SearchResultListProps {
+  items: SearchItem[];
+  /** 搜索条件变化时用于清空勾选，翻页不应改变该值。 */
+  resetKey: string;
+  variant: 'mailbox' | 'global';
+  loading?: boolean;
+  error?: string;
+  emptyText: React.ReactNode;
+  onOpen: (it: SearchItem) => void;
+  footer?: React.ReactNode;
+  maxHeightClass?: string;
+}
+
+/** 搜索结果列表：支持逐封勾选、全选本页、跨页保留选择并批量打包下载 .eml。 */
+export default function SearchResultList({
+  items,
+  resetKey,
+  variant,
+  loading,
+  error,
+  emptyText,
+  onOpen,
+  footer,
+  maxHeightClass = 'max-h-[65vh]',
+}: SearchResultListProps) {
+  const { toast } = useToast();
+  const [selected, setSelected] = useState<Map<string, SearchItem>>(new Map());
+  const [downloading, setDownloading] = useState(false);
+  const headRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setSelected(new Map());
+  }, [resetKey]);
+
+  const pageAllSelected = items.length > 0 && items.every(it => selected.has(itemKey(it)));
+  const pageSomeSelected = items.some(it => selected.has(itemKey(it)));
+
+  useEffect(() => {
+    if (headRef.current) headRef.current.indeterminate = pageSomeSelected && !pageAllSelected;
+  }, [pageSomeSelected, pageAllSelected]);
+
+  const toggleItem = (it: SearchItem) => {
+    const key = itemKey(it);
+    setSelected(prev => {
+      const next = new Map(prev);
+      if (next.has(key)) next.delete(key);
+      else next.set(key, it);
+      return next;
+    });
+  };
+
+  const togglePage = () => {
+    setSelected(prev => {
+      const next = new Map(prev);
+      if (pageAllSelected) items.forEach(it => next.delete(itemKey(it)));
+      else items.forEach(it => next.set(itemKey(it), it));
+      return next;
+    });
+  };
+
+  const downloadSelected = async () => {
+    if (selected.size === 0 || downloading) return;
+    setDownloading(true);
+    const count = selected.size;
+    try {
+      await apiDownload(
+        '/browse/download',
+        {
+          items: Array.from(selected.values()).map(it => ({
+            task_id: it.task_id,
+            folder: it.folder,
+            name: it.name,
+          })),
+        },
+        `邮件导出_${count}封.zip`
+      );
+      toast(`已开始下载 ${count} 封邮件`, 'ok');
+    } catch (e) {
+      toast((e as Error).message, 'err');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/60 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-800/40">
+        <div className="flex flex-wrap items-center gap-2.5 text-fg-secondary">
+          <label className="flex cursor-pointer items-center gap-1.5">
+            <input
+              ref={headRef}
+              type="checkbox"
+              className="h-3.5 w-3.5 accent-blue-600"
+              checked={pageAllSelected}
+              disabled={items.length === 0}
+              onChange={togglePage}
+            />
+            全选本页（{items.length}）
+          </label>
+          {selected.size > 0 && (
+            <>
+              <span className="text-fg-muted">已选 {selected.size} 封</span>
+              <button
+                type="button"
+                onClick={() => setSelected(new Map())}
+                className="font-medium text-blue-600 hover:underline dark:text-blue-400"
+              >
+                清空选择
+              </button>
+            </>
+          )}
+        </div>
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={selected.size === 0 || downloading}
+          onClick={downloadSelected}
+        >
+          {downloading ? '打包中…' : `下载所选（${selected.size}）`}
+        </Button>
+      </div>
+      <div className={maxHeightClass + ' overflow-auto'}>
+        {items.map(it => {
+          const key = itemKey(it);
+          const checked = selected.has(key);
+          return (
+            <div
+              key={`${it.task_id}-${it.id}`}
+              className="flex items-start gap-2 border-b border-slate-100 last:border-b-0 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/50"
+            >
+              <label
+                className="flex shrink-0 cursor-pointer items-center self-stretch pl-3"
+                onClick={e => e.stopPropagation()}
+              >
+                <input
+                  type="checkbox"
+                  className="h-3.5 w-3.5 accent-blue-600"
+                  checked={checked}
+                  onChange={() => toggleItem(it)}
+                  aria-label={`选择邮件 ${it.subject || it.name}`}
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => onOpen(it)}
+                className="block min-w-0 flex-1 py-2.5 pr-3 text-left"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <span className="text-sm font-medium text-fg">
+                    {it.subject || it.name}
+                    {variant === 'global' && (
+                      <span className="ml-2 text-xs font-normal text-fg-muted">[{it.folder}]</span>
+                    )}
+                  </span>
+                  <span className="whitespace-nowrap text-xs text-fg-muted">
+                    {it.received_date || it.sent_date || it.date}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between gap-3 text-xs text-fg-muted">
+                  <span className="min-w-0 truncate">
+                    <Badge tone={variant === 'global' ? 'purple' : 'blue'} className="mr-2">
+                      {variant === 'global' ? it.mailbox : it.folder}
+                    </Badge>
+                    {it.sender}
+                    {variant === 'global' && it.recipients ? ` → ${it.recipients}` : ''}
+                  </span>
+                  <span className="whitespace-nowrap">
+                    {it.attachments
+                      ? `附件：${it.attachments}${variant === 'global' ? ' · ' : ' · '}`
+                      : ''}
+                    {fmtSize(it.size)}
+                  </span>
+                </div>
+              </button>
+            </div>
+          );
+        })}
+        {loading && (
+          <div className="p-4 text-sm text-fg-muted">
+            {variant === 'mailbox' ? '搜索中…' : '搜索中…'}
+          </div>
+        )}
+        {error && <div className="p-4 text-sm text-red-600 dark:text-red-400">{error}</div>}
+        {!loading && !error && items.length === 0 && (
+          <div className="p-6 text-center text-sm text-fg-muted">{emptyText}</div>
+        )}
+      </div>
+      {footer}
+    </>
+  );
+}

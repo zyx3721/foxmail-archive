@@ -271,52 +271,69 @@ func ReadZipEntryAny(zipPath, rel string) ([]byte, error) {
 // EntryRelPath locates the zip relative path for a folder display name + file base name.
 // name may also be the full in-zip relative path stored by the search index.
 func EntryRelPath(zipPath, folder, name string) (string, error) {
-	name = strings.TrimSpace(strings.ReplaceAll(name, "\\", "/"))
-	if name == "" {
-		return "", os.ErrNotExist
-	}
-	relName := strings.TrimPrefix(name, "/")
 	zr, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return "", err
 	}
 	defer zr.Close()
+	_, rel, err := MatchZipEntryFile(zr.File, folder, name)
+	return rel, err
+}
+
+// MatchZipEntry resolves a folder display name + file base name (or a full in-zip
+// relative path) against an already-opened zip entry list.
+func MatchZipEntry(files []*zip.File, folder, name string) (string, error) {
+	_, rel, err := MatchZipEntryFile(files, folder, name)
+	return rel, err
+}
+
+// MatchZipEntryFile resolves like MatchZipEntry and also returns the matching zip entry.
+func MatchZipEntryFile(files []*zip.File, folder, name string) (*zip.File, string, error) {
+	name = strings.TrimSpace(strings.ReplaceAll(name, "\\", "/"))
+	if name == "" {
+		return nil, "", os.ErrNotExist
+	}
+	relName := strings.TrimPrefix(name, "/")
 	if strings.Contains(relName, "/") {
-		for _, f := range zr.File {
+		for _, f := range files {
 			if f.FileInfo().IsDir() {
 				continue
 			}
 			rel := strings.TrimPrefix(strings.ReplaceAll(f.Name, "\\", "/"), "/")
 			if rel == relName {
-				return rel, nil
+				return f, rel, nil
 			}
 		}
 	}
 	baseName := path.Base(relName)
-	for _, f := range zr.File {
+	for _, f := range files {
 		if f.FileInfo().IsDir() {
 			continue
 		}
 		rel := strings.TrimPrefix(strings.ReplaceAll(f.Name, "\\", "/"), "/")
 		if path.Base(rel) == baseName && NormalizeFolderFromEntry(rel) == mailparse.FolderDisplay(folder) {
-			return rel, nil
+			return f, rel, nil
 		}
 	}
 	// Fallback: match by base name only when unique.
-	var hit string
-	for _, f := range zr.File {
+	var hit *zip.File
+	var hitRel string
+	for _, f := range files {
+		if f.FileInfo().IsDir() {
+			continue
+		}
 		rel := strings.TrimPrefix(strings.ReplaceAll(f.Name, "\\", "/"), "/")
 		if path.Base(rel) == baseName {
-			if hit != "" {
-				return "", fmt.Errorf("找到多个同名邮件：%s", baseName)
+			if hit != nil {
+				return nil, "", fmt.Errorf("找到多个同名邮件：%s", baseName)
 			}
-			hit = rel
+			hit, hitRel = f, rel
 		}
 	}
-	if hit != "" {
-		return hit, nil
+	if hit != nil {
+		return hit, hitRel, nil
 	}
-	return "", os.ErrNotExist
+	return nil, "", os.ErrNotExist
 }
 
 // MailListRow is returned by browse mail listing (metadata only).

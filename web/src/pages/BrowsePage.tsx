@@ -11,6 +11,7 @@ import {
 } from '../controls';
 import FolderTree, { type BrowseFolder } from './FolderTree';
 import MailReader from './MailReader';
+import SearchResultList from './SearchResultList';
 
 interface ManifestResp {
   task_id: string;
@@ -70,6 +71,7 @@ export default function BrowsePage() {
     params: Record<string, string | string[]>;
     page: number;
   } | null>(null);
+  const [searchSeq, setSearchSeq] = useState(0);
   const [mailboxQuery, setMailboxQuery] = useState('');
   const [mailboxTerm, setMailboxTerm] = useState('');
   const [mailboxPage, setMailboxPage] = useState(1);
@@ -194,6 +196,7 @@ export default function BrowsePage() {
       return;
     }
     setApplied({ params, page: 1 });
+    setSearchSeq(s => s + 1);
     setMode('search');
   };
 
@@ -450,63 +453,30 @@ export default function BrowsePage() {
                           : ''}
                     </span>
                   </div>
-                  <div className="max-h-[62vh] overflow-auto">
-                    {(mailboxSearchQ.data?.items || []).map(it => (
-                      <button
-                        key={`${it.task_id}-${it.id}`}
-                        onClick={() => openSearchItem(it)}
-                        className="block w-full border-b border-slate-100 px-3 py-2.5 text-left last:border-b-0 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/50"
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <span className="line-clamp-1 text-sm font-medium text-fg">
-                            {it.subject || it.name}
-                          </span>
-                          <span className="whitespace-nowrap text-xs text-fg-muted">
-                            {it.received_date || it.sent_date || it.date}
-                          </span>
-                        </div>
-                        <div className="mt-1 flex items-center justify-between gap-3 text-xs text-fg-muted">
-                          <span className="min-w-0 truncate">
-                            <Badge tone="blue" className="mr-2">
-                              {it.folder}
-                            </Badge>
-                            {it.sender}
-                          </span>
-                          <span className="whitespace-nowrap">
-                            {it.attachments ? `附件：${it.attachments} · ` : ''}
-                            {fmtSize(it.size)}
-                          </span>
-                        </div>
-                      </button>
-                    ))}
-                    {mailboxSearchQ.isLoading && (
-                      <div className="p-4 text-sm text-fg-muted">搜索中…</div>
-                    )}
-                    {mailboxSearchQ.isError && (
-                      <div className="p-4 text-sm text-red-600 dark:text-red-400">
-                        {(mailboxSearchQ.error as Error).message}
-                      </div>
-                    )}
-                    {!mailboxSearchQ.isLoading &&
-                      !mailboxSearchQ.isError &&
-                      (mailboxSearchQ.data?.items || []).length === 0 && (
-                        <div className="p-6 text-center text-sm text-fg-muted">
-                          当前邮箱没有匹配「{mailboxTerm}」的邮件
-                        </div>
-                      )}
-                  </div>
-                  {mailboxSearchQ.data && (
-                    <Pagination
-                      page={mailboxSearchQ.data.page}
-                      totalPages={Math.max(
-                        1,
-                        Math.ceil(mailboxSearchQ.data.total / mailboxSearchQ.data.size)
-                      )}
-                      total={mailboxSearchQ.data.total}
-                      unit="封"
-                      onPageChange={setMailboxPage}
-                    />
-                  )}
+                  <SearchResultList
+                    items={mailboxSearchQ.data?.items || []}
+                    resetKey={`mailbox:${taskId}:${mailboxTerm}`}
+                    variant="mailbox"
+                    loading={mailboxSearchQ.isLoading}
+                    error={mailboxSearchQ.isError ? (mailboxSearchQ.error as Error).message : ''}
+                    emptyText={`当前邮箱没有匹配「${mailboxTerm}」的邮件`}
+                    onOpen={openSearchItem}
+                    maxHeightClass="max-h-[62vh]"
+                    footer={
+                      mailboxSearchQ.data ? (
+                        <Pagination
+                          page={mailboxSearchQ.data.page}
+                          totalPages={Math.max(
+                            1,
+                            Math.ceil(mailboxSearchQ.data.total / mailboxSearchQ.data.size)
+                          )}
+                          total={mailboxSearchQ.data.total}
+                          unit="封"
+                          onPageChange={setMailboxPage}
+                        />
+                      ) : null
+                    }
+                  />
                 </div>
               ) : (
                 folder && (
@@ -532,9 +502,7 @@ export default function BrowsePage() {
                           </div>
                         </button>
                       ))}
-                      {mailsQ.isLoading && (
-                        <div className="p-4 text-sm text-fg-muted">加载中…</div>
-                      )}
+                      {mailsQ.isLoading && <div className="p-4 text-sm text-fg-muted">加载中…</div>}
                       {!mailsQ.isLoading && (mailsQ.data?.items || []).length === 0 && (
                         <div className="p-6 text-center text-sm text-fg-muted">
                           该文件夹暂无邮件
@@ -572,54 +540,26 @@ export default function BrowsePage() {
           {!applied && <Empty text="填写搜索条件，检索全部已归档邮箱" />}
           {applied && (
             <div className="overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700">
-              <div className="max-h-[65vh] overflow-auto">
-                {(searchQ.data?.items || []).map(it => (
-                  <button
-                    key={`${it.task_id}-${it.id}`}
-                    onClick={() => openSearchItem(it)}
-                    className="block w-full border-b border-slate-100 dark:border-slate-800 px-3 py-2.5 text-left last:border-b-0 hover:bg-slate-50 dark:hover:bg-slate-800/50"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <span className="text-sm font-medium text-fg">
-                        {it.subject || it.name}
-                        <span className="ml-2 text-xs font-normal text-fg-muted">
-                          [{it.folder}]
-                        </span>
-                      </span>
-                      <span className="whitespace-nowrap text-xs text-fg-muted">
-                        {it.received_date || it.sent_date || it.date}
-                      </span>
-                    </div>
-                    <div className="mt-1 flex items-center justify-between gap-3 text-xs text-fg-muted">
-                      <span className="truncate">
-                        <Badge tone="purple" className="mr-2">
-                          {it.mailbox}
-                        </Badge>
-                        {it.sender}
-                        {it.recipients ? ` → ${it.recipients}` : ''}
-                      </span>
-                      <span className="whitespace-nowrap">
-                        {it.attachments ? `附件：${it.attachments}` : ''} · {fmtSize(it.size)}
-                      </span>
-                    </div>
-                  </button>
-                ))}
-                {searchQ.isLoading && <div className="p-4 text-sm text-fg-muted">搜索中…</div>}
-                {!searchQ.isLoading && (searchQ.data?.items || []).length === 0 && (
-                  <div className="p-6 text-center text-sm text-fg-muted">
-                    没有找到符合条件的邮件
-                  </div>
-                )}
-              </div>
-              {searchQ.data && (
-                <Pagination
-                  page={searchQ.data.page}
-                  totalPages={Math.max(1, Math.ceil(searchQ.data.total / searchQ.data.size))}
-                  total={searchQ.data.total}
-                  unit="封"
-                  onPageChange={p => setApplied(a => (a ? { ...a, page: p } : a))}
-                />
-              )}
+              <SearchResultList
+                items={searchQ.data?.items || []}
+                resetKey={`global:${searchSeq}`}
+                variant="global"
+                loading={searchQ.isLoading}
+                error={searchQ.isError ? (searchQ.error as Error).message : ''}
+                emptyText="没有找到符合条件的邮件"
+                onOpen={openSearchItem}
+                footer={
+                  searchQ.data ? (
+                    <Pagination
+                      page={searchQ.data.page}
+                      totalPages={Math.max(1, Math.ceil(searchQ.data.total / searchQ.data.size))}
+                      total={searchQ.data.total}
+                      unit="封"
+                      onPageChange={p => setApplied(a => (a ? { ...a, page: p } : a))}
+                    />
+                  ) : null
+                }
+              />
             </div>
           )}
         </Card>

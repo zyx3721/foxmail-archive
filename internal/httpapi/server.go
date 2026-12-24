@@ -545,6 +545,10 @@ func (s *Server) scheduleIndexBackfill() {
 }
 
 func (s *Server) handleBrowse(w http.ResponseWriter, r *http.Request, segs []string) {
+	if r.Method == http.MethodPost && len(segs) == 1 && segs[0] == "download" {
+		s.handleBrowseDownload(w, r)
+		return
+	}
 	if r.Method != http.MethodGet {
 		s.fail(w, 405, "method_not_allowed", "方法不允许")
 		return
