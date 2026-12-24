@@ -65,8 +65,8 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
   const deleteMut = useMutation({
     mutationFn: (names: string[]) =>
       api<{ items: unknown[] }>('/vault/accounts/delete', { body: { names, confirm: true } }),
-    onSuccess: () => {
-      toast('已删除备份', 'ok');
+    onSuccess: (_res, names) => {
+      toast(names.length > 1 ? `已删除 ${names.length} 个备份` : '已删除备份', 'ok');
       setDeleteNames(null);
       setDeleteConfirm('');
       setSelected(new Set());
@@ -100,26 +100,28 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
     state.is_win
       ? 'macOS 格式备份，Windows 无法直接还原；请到「灌入 Foxmail」使用本地 IMAP 灌入'
       : 'Windows 格式备份，macOS 无法直接还原';
-  const restorableBackups = backups.filter(a => !isCrossPlatformBackup(a));
-  const selectedRestorable = Array.from(selected).filter(dir =>
-    backups.some(a => a.dir === dir && !isCrossPlatformBackup(a))
-  );
+  const selectedBackups = backups.filter(a => selected.has(a.dir));
+  const selectedRestorable = selectedBackups
+    .filter(a => !isCrossPlatformBackup(a))
+    .map(a => a.dir);
+  const selectedRestorableCount = selectedRestorable.length;
+  const selectedCrossCount = selectedBackups.length - selectedRestorableCount;
   const hasCrossPlatformBackup = backups.some(isCrossPlatformBackup);
-  const allChecked =
-    restorableBackups.length > 0 && restorableBackups.every(a => selected.has(a.dir));
+  const allChecked = backups.length > 0 && backups.every(a => selected.has(a.dir));
+  const deleteBatch = (deleteNames?.length || 0) > 1;
   const deleteTarget =
     deleteNames && deleteNames.length === 1
       ? backups.find(a => a.dir === deleteNames[0])
       : undefined;
-  const deleteExpected = (deleteTarget?.mailbox || deleteTarget?.dir || '').trim();
+  const deleteExpected = (deleteBatch ? '删除' : deleteTarget?.dir || deleteTarget?.mailbox || '').trim();
   const deleteConfirmed =
-    !!deleteTarget &&
+    !!deleteNames &&
+    deleteNames.length > 0 &&
+    deleteExpected !== '' &&
     deleteConfirm.trim() !== '' &&
     deleteConfirm.trim().toLowerCase() === deleteExpected.toLowerCase();
 
   const toggle = (dir: string) => {
-    const target = backups.find(a => a.dir === dir);
-    if (target && isCrossPlatformBackup(target)) return;
     setSelected(prev => {
       const n = new Set(prev);
       if (n.has(dir)) n.delete(dir);
@@ -235,9 +237,9 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
                 type="checkbox"
                 className="h-4 w-4 accent-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
                 checked={allChecked}
-                disabled={restorableBackups.length === 0}
+                disabled={backups.length === 0}
                 onChange={() =>
-                  setSelected(allChecked ? new Set() : new Set(restorableBackups.map(a => a.dir)))
+                  setSelected(allChecked ? new Set() : new Set(backups.map(a => a.dir)))
                 }
               />
               全选
@@ -247,12 +249,26 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
           <div className="flex items-center gap-2">
             <Button
               variant="primary"
-              disabled={selectedRestorable.length === 0}
+              disabled={
+                selectedRestorableCount === 0 || selectedCrossCount > 0 || restoreMut.isPending
+              }
               onClick={() => setRestoreNames(selectedRestorable)}
             >
-              还原所选到 Foxmail（{selectedRestorable.length}）
+              还原所选到 Foxmail（{selectedRestorableCount}）
             </Button>
-            <Button onClick={() => onNavigate('settings')}>修改备份库目录</Button>
+            <Button
+              variant="softDanger"
+              disabled={selectedBackups.length === 0 || deleteMut.isPending}
+              onClick={() => {
+                setDeleteNames(selectedBackups.map(a => a.dir));
+                setDeleteConfirm('');
+              }}
+            >
+              {deleteMut.isPending ? '删除中…' : `全部删除（${selectedBackups.length}）`}
+            </Button>
+            <Button variant="softAmber" onClick={() => onNavigate('settings')}>
+              修改备份库目录
+            </Button>
           </div>
         </div>
 
@@ -276,11 +292,9 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
                       type="checkbox"
                       className="h-4 w-4 accent-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
                       checked={allChecked}
-                      disabled={restorableBackups.length === 0}
+                      disabled={backups.length === 0}
                       onChange={() =>
-                        setSelected(
-                          allChecked ? new Set() : new Set(restorableBackups.map(a => a.dir))
-                        )
+                        setSelected(allChecked ? new Set() : new Set(backups.map(a => a.dir)))
                       }
                       aria-label="全选"
                     />
@@ -305,10 +319,9 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
                           <input
                             type="checkbox"
                             className="h-4 w-4 accent-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
-                            checked={selected.has(a.dir) && !cross}
-                            disabled={cross}
+                            checked={selected.has(a.dir)}
                             onChange={() => toggle(a.dir)}
-                            aria-label={cross ? `${a.dir} 不能直接还原` : `选择 ${a.dir}`}
+                            aria-label={`选择 ${a.dir}`}
                           />
                         </td>
                         <td className="px-3 py-3 text-center align-middle">
@@ -492,7 +505,9 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
       <Confirm
         open={!!restoreNames}
         title="还原到 Foxmail"
-        confirmText="确认还原"
+        confirmText={restoreMut.isPending ? '还原中…' : '确认还原'}
+        confirmDisabled={restoreMut.isPending}
+        cancelDisabled={restoreMut.isPending}
         message={
           <div className="space-y-2">
             <p>将把以下备份目录移回 Foxmail 账号目录（不是复制）：</p>
@@ -507,19 +522,28 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
             </p>
           </div>
         }
-        onCancel={() => setRestoreNames(null)}
-        onConfirm={() => restoreNames && restoreMut.mutate(restoreNames)}
+        onCancel={() => {
+          if (!restoreMut.isPending) setRestoreNames(null);
+        }}
+        onConfirm={() => {
+          if (!restoreNames || restoreMut.isPending) return;
+          restoreMut.mutate(restoreNames);
+        }}
       />
 
       <Confirm
         open={!!deleteNames}
-        title="删除备份"
+        title={deleteBatch ? `删除备份（${deleteNames?.length || 0}）` : '删除备份'}
         danger
         confirmText="确认删除"
         confirmDisabled={!deleteConfirmed || deleteMut.isPending}
         message={
           <div className="space-y-2">
-            <p>将永久删除以下备份账号目录（含索引与全部邮件），不可恢复：</p>
+            <p>
+              {deleteBatch
+                ? `将永久删除以下 ${deleteNames?.length || 0} 个备份账号目录（含索引与全部邮件），不可恢复：`
+                : '将永久删除以下备份账号目录（含索引与全部邮件），不可恢复：'}
+            </p>
             <div className="max-h-40 overflow-auto rounded-lg bg-red-50 p-2 font-mono text-xs text-red-700 dark:bg-red-950/40 dark:text-red-300">
               {(deleteNames || []).map(n => (
                 <div key={n}>{n}</div>
@@ -527,15 +551,15 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
             </div>
             <div>
               <div className="mb-1 text-xs font-medium text-fg-secondary">
-                请输入要删除的邮箱以确认
+                {deleteBatch ? '请输入「删除」以确认批量删除' : '请输入要删除的目录名以确认'}
               </div>
               <Input
                 value={deleteConfirm}
                 onChange={e => setDeleteConfirm(e.target.value)}
-                placeholder={deleteExpected || '输入邮箱地址'}
+                placeholder={deleteExpected || '输入目录名'}
                 autoComplete="off"
                 autoFocus
-                aria-label="确认删除邮箱"
+                aria-label={deleteBatch ? '确认批量删除' : '确认删除目录名'}
               />
               <div
                 className={
@@ -546,8 +570,12 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
                 }
               >
                 {deleteConfirm && !deleteConfirmed
-                  ? '输入的邮箱与要删除的账号不一致'
-                  : `请输入 ${deleteExpected || '要删除的邮箱'} 后才能删除`}
+                  ? deleteBatch
+                    ? '输入的确认词与「删除」不一致'
+                    : '输入的目录名与要删除的账号不一致'
+                  : deleteBatch
+                    ? '请输入 删除 后才能批量删除'
+                    : `请输入 ${deleteExpected || '要删除的目录名'} 后才能删除`}
               </div>
             </div>
           </div>

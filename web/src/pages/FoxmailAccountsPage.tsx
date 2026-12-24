@@ -161,7 +161,9 @@ export default function FoxmailAccountsPage({ onNavigate }: { onNavigate: (p: st
             >
               存档所选（{selected.size}）
             </Button>
-            <Button onClick={() => onNavigate('collect')}>去采集新账号</Button>
+            <Button variant="softSuccess" onClick={() => onNavigate('collect')}>
+              去采集新账号
+            </Button>
           </div>
         </div>
 
@@ -321,7 +323,9 @@ export default function FoxmailAccountsPage({ onNavigate }: { onNavigate: (p: st
       <Confirm
         open={!!confirmDirs}
         title="存档到备份库"
-        confirmText="确认存档"
+        confirmText={archiveMut.isPending ? '存档中…' : '确认存档'}
+        confirmDisabled={archiveMut.isPending}
+        cancelDisabled={archiveMut.isPending}
         message={
           <div className="space-y-2">
             <p>将把以下 Foxmail 账号目录整体移入备份库（不是复制）：</p>
@@ -335,8 +339,13 @@ export default function FoxmailAccountsPage({ onNavigate }: { onNavigate: (p: st
             </p>
           </div>
         }
-        onCancel={() => setConfirmDirs(null)}
-        onConfirm={() => confirmDirs && archiveMut.mutate(confirmDirs)}
+        onCancel={() => {
+          if (!archiveMut.isPending) setConfirmDirs(null);
+        }}
+        onConfirm={() => {
+          if (!confirmDirs || archiveMut.isPending) return;
+          archiveMut.mutate(confirmDirs);
+        }}
       />
     </div>
   );

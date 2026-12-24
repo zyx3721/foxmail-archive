@@ -352,6 +352,7 @@ export function Confirm({
   confirmText = '确认',
   danger,
   confirmDisabled,
+  cancelDisabled,
   onConfirm,
   onCancel,
   children,
@@ -362,18 +363,24 @@ export function Confirm({
   confirmText?: string;
   danger?: boolean;
   confirmDisabled?: boolean;
+  cancelDisabled?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
   children?: React.ReactNode;
 }) {
+  const close = () => {
+    if (!cancelDisabled) onCancel();
+  };
   return (
     <Modal
       open={open}
       title={title}
-      onClose={onCancel}
+      onClose={close}
       footer={
         <>
-          <Button onClick={onCancel}>取消</Button>
+          <Button disabled={cancelDisabled} onClick={close}>
+            取消
+          </Button>
           <Button
             variant={danger ? 'softDanger' : 'primary'}
             disabled={confirmDisabled}
