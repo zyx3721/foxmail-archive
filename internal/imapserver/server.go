@@ -513,7 +513,13 @@ func (s *Service) findProfile(username string) *Profile {
 	if key == "" {
 		return nil
 	}
-	items := s.refresh(false)
+	if p := lookupProfile(s.refresh(false), key); p != nil {
+		return p
+	}
+	return lookupProfile(s.refresh(true), key)
+}
+
+func lookupProfile(items map[string]*Profile, key string) *Profile {
 	if p, ok := items[key]; ok {
 		return p
 	}
@@ -707,6 +713,15 @@ func (s *Service) LogLines(limit int) []string {
 		limit = len(s.logs)
 	}
 	return append([]string{}, s.logs[len(s.logs)-limit:]...)
+}
+
+// InvalidateProfiles clears cached profile and account view timestamps so the next lookup rescans the backup dir.
+func (s *Service) InvalidateProfiles() {
+	s.mu.Lock()
+	s.cacheAt = time.Time{}
+	s.accountViewsCache = nil
+	s.accountViewsAt = time.Time{}
+	s.mu.Unlock()
 }
 
 // IsRunning reports whether the read-only IMAP listener is active without scanning profiles.

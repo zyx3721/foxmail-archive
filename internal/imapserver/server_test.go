@@ -179,6 +179,33 @@ func TestStateReleasesBackupDBHandle(t *testing.T) {
 	}
 }
 
+func TestFindProfileRefreshesAfterRename(t *testing.T) {
+	backup := t.TempDir()
+	oldName := "old@example.com"
+	newName := "renamed@example.com"
+	acc := filepath.Join(backup, oldName)
+	b, err := foxmailprofile.Open(acc, oldName, []foxmailprofile.Folder{
+		{Raw: "INBOX", Display: "收件箱"},
+	}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(func() string { return backup })
+	defer svc.Stop()
+	if p := svc.findProfile(oldName); p == nil {
+		t.Fatalf("initial profile lookup failed")
+	}
+	if err := os.Rename(acc, filepath.Join(backup, newName)); err != nil {
+		t.Fatal(err)
+	}
+	if p := svc.findProfile(newName); p == nil || p.Name != newName {
+		t.Fatalf("renamed profile lookup failed: %+v", p)
+	}
+}
+
 func TestFindProfileWindowsIngestAlias(t *testing.T) {
 	backup := t.TempDir()
 	acc := filepath.Join(backup, "wanhoujun@sunline.cn")

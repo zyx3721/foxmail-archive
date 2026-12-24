@@ -378,6 +378,52 @@ func syncWindowsGeneratedAccountDir(dir, accountName string) (string, error) {
 	return loginEmail, nil
 }
 
+// RenameWindowsAccountProfile updates identity fields inside a Windows Foxmail account directory
+// (Accounts/Account.cfg display name and Accounts/Account.rec0 email fields). Missing account files are skipped.
+func RenameWindowsAccountProfile(dir, accountName string) error {
+	accountName, err := SafeAccountName(accountName)
+	if err != nil {
+		return err
+	}
+	cfgPath := filepath.Join(dir, "Accounts", "Account.cfg")
+	if _, err := os.Stat(cfgPath); err == nil {
+		cfg, err := os.ReadFile(cfgPath)
+		if err != nil {
+			return fmt.Errorf("读取 Foxmail 账号显示名失败：%w", err)
+		}
+		patched, err := patchWinAccountCfgDisplay(cfg, accountName)
+		if err != nil {
+			return fmt.Errorf("更新 Foxmail 账号显示名失败：%w", err)
+		}
+		if !bytes.Equal(cfg, patched) {
+			if err := os.WriteFile(cfgPath, patched, 0o644); err != nil {
+				return fmt.Errorf("更新 Foxmail 账号显示名失败：%w", err)
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("检查 Foxmail 账号显示名失败：%w", err)
+	}
+	recPath := filepath.Join(dir, "Accounts", "Account.rec0")
+	if _, err := os.Stat(recPath); err == nil {
+		rec, err := os.ReadFile(recPath)
+		if err != nil {
+			return fmt.Errorf("读取 Foxmail 账号配置失败：%w", err)
+		}
+		rewritten, err := rewriteWindowsRec0Email(rec, accountName)
+		if err != nil {
+			return fmt.Errorf("更新 Foxmail 账号邮箱字段失败：%w", err)
+		}
+		if !bytes.Equal(rec, rewritten) {
+			if err := os.WriteFile(recPath, rewritten, 0o644); err != nil {
+				return fmt.Errorf("更新 Foxmail 账号邮箱字段失败：%w", err)
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("检查 Foxmail 账号配置失败：%w", err)
+	}
+	return nil
+}
+
 // UpdateWindowsAccountDisplay updates the Foxmail account tree display name for an existing generated account.
 func UpdateWindowsAccountDisplay(root, accountName string) error {
 	if !IsWindows {

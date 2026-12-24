@@ -1273,12 +1273,18 @@ func (s *Server) handleVault(w http.ResponseWriter, r *http.Request, segs []stri
 				s.failErr(w, 400, err)
 				return
 			}
-			newName, err := s.d.Vault.RenameBackup(body.Name, body.NewName)
+			newName, warnings, err := s.d.Vault.RenameBackup(body.Name, body.NewName)
 			if err != nil {
 				s.failErr(w, 400, err)
 				return
 			}
-			s.ok(w, map[string]any{"name": newName})
+			if s.d.Push != nil {
+				s.d.Push.InvalidateProfiles()
+			}
+			if warnings == nil {
+				warnings = []string{}
+			}
+			s.ok(w, map[string]any{"name": newName, "warnings": warnings})
 		default:
 			s.fail(w, 404, "not_found", "接口不存在")
 		}

@@ -423,16 +423,6 @@ func (s *Service) State() State {
 	return s.loadState()
 }
 
-func formatEventTime(ts string) string {
-	if t, err := time.ParseInLocation("2006-01-02 15:04:05", ts, time.Local); err == nil {
-		return t.Format("2006-01-02 15:04")
-	}
-	if len(ts) >= 16 {
-		return ts[:16]
-	}
-	return ts
-}
-
 func nonNilAccounts(a []AccountInfo) []AccountInfo {
 	if a == nil {
 		return []AccountInfo{}
@@ -653,44 +643,55 @@ func (s *Service) DeleteBackups(names []string, confirm bool) ([]string, error) 
 	return done, nil
 }
 
-func (s *Service) RenameBackup(name, newName string) (string, error) {
+func (s *Service) RenameBackup(name, newName string) (string, []string, error) {
 	vcfg := s.cfg.LoadVault()
 	bdir := strings.TrimSpace(vcfg.BackupDir)
 	if bdir == "" || !dirExists(bdir) {
-		return "", errors.New("备份库目录不存在")
+		return "", nil, errors.New("备份库目录不存在")
 	}
 	oldN, err := foxmailenv.SafeAccountName(name)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	newN, err := foxmailenv.SafeAccountName(newName)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if oldN == newN {
-		return newN, nil
+		return newN, nil, nil
 	}
 	src := filepath.Join(bdir, oldN)
 	dst := filepath.Join(bdir, newN)
 	if !dirExists(src) {
-		return "", fmt.Errorf("备份库里没有这个目录：%s", oldN)
+		return "", nil, fmt.Errorf("备份库里没有这个目录：%s", oldN)
 	}
 	if _, err := os.Stat(dst); err == nil {
-		return "", fmt.Errorf("已经存在同名目录：%s", newN)
+		return "", nil, fmt.Errorf("已经存在同名目录：%s", newN)
 	}
 	var dirTime time.Time
 	if st, err := os.Stat(src); err == nil {
 		dirTime = st.ModTime()
 	}
 	if err := os.Rename(src, dst); err != nil {
-		return "", fmt.Errorf("改名失败：%w", err)
+		return "", nil, fmt.Errorf("改名失败：%w", err)
+	}
+	if err := updateBackupIdentity(dst, newN); err != nil {
+		rollbackErr := os.Rename(dst, src)
+		if rollbackErr == nil && !dirTime.IsZero() {
+			_ = os.Chtimes(src, dirTime, dirTime)
+		}
+		if rollbackErr != nil {
+			return "", nil, fmt.Errorf("更新账号身份失败：%w（回滚目录也失败：%v）", err, rollbackErr)
+		}
+		return "", nil, fmt.Errorf("更新账号身份失败，已回滚改名：%w", err)
 	}
 	if !dirTime.IsZero() {
 		_ = os.Chtimes(dst, dirTime, dirTime)
 	}
+	warnings := s.renameBackupWarnings(oldN, newN)
 	s.addEvent("rename", map[string]any{"dir": oldN, "new_dir": newN})
 	s.notify("vault-changed")
-	return newN, nil
+	return newN, warnings, nil
 }
 
 func (s *Service) Reveal(path string) error {
