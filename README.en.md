@@ -54,7 +54,7 @@ Left navigation groups pages into Overview / Archive / Vault / System; live prog
 
 ### Archive tasks
 
-Shows task status, progress, folder and message counts; supports multi-select batch import / Foxmail package download, continue logs, pause / resume / cancel / continue / delete; interrupted tasks produce the final archive only after Continue completes.
+Shows task status, progress, folder and message counts; supports multi-select batch import / Foxmail package download, continue logs, pause / resume / cancel / continue / delete / restore deleted archives; interrupted tasks produce the final archive only after Continue completes.
 
 | Archive tasks |
 | :---: |
@@ -266,6 +266,7 @@ All endpoints live under `/api`. Success responses are `{ "ok": true, "data": ..
 | System | `GET /api/health`, `GET /api/stats`, `GET /api/overview`, `GET/PUT /api/settings`, `GET /api/events` (SSE) |
 | Preflight | `GET /api/probe/state`, `POST /api/probe` |
 | Archive tasks | `GET/POST /api/archive/tasks`, `POST /api/archive/tasks/batch`, `GET /api/archive/tasks/{id}`, `POST /api/archive/tasks/{id}/{pause\|resume\|cancel\|retry\|reveal\|delete}`, `GET /api/archive/tasks/{id}/{folders\|retries}`, `GET /api/archive/tasks/{id}/download?kind=zip\|foxmail`, `GET /api/archive/foxmail-package?ids=<id1,id2>`, `POST /api/archive/foxmail-package/save` |
+| Deleted archives | `GET /api/archive/deleted`, `POST /api/archive/deleted/restore` |
 | Archive roots | `GET/POST /api/archive/roots`, `POST /api/archive/roots/cleanup` |
 | Import into Foxmail | `POST /api/archive/import-foxmail` (macOS only) |
 | Browse | `GET /api/browse/tasks`, `GET /api/browse/tasks/{id}/{folders\|mails\|mail\|raw}`, `GET /api/browse/tasks/{id}/attachment?folder=...&name=...&index=N`, `POST /api/browse/pick-folder`, `POST /api/browse/download` (save into `dest_dir`, or return zip when omitted) |
@@ -280,7 +281,7 @@ See [docs/使用指南.md](docs/使用指南.md) for parameters and workflows.
 
 | Storage | Description |
 | --- | --- |
-| `data/tasks.db` | `tasks` / `task_folders` / `retries` / `schema_migrations`: tasks, folder progress, retries and migrations |
+| `data/tasks.db` | `tasks` / `task_folders` / `retries` / `deleted_archives` / `schema_migrations`: tasks, folder progress, retries, deleted-archive snapshots and migrations |
 | `data/mail_search.db` | `mail_search` / `mail_search_fts` / `mail_search_meta`: search metadata, FTS5 index and index version |
 | `data/settings.json` | Archive directory and archive root settings |
 | `<archive-root>/catalog.db` | Scanned archive zip registry; external zips become `root_<sha1>` synthetic tasks |

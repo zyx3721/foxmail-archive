@@ -33,6 +33,7 @@ func (s *Store) SyncArchiveRoots(roots []string) (int, error) {
 	}
 	s.rootsMu.Lock()
 	defer s.rootsMu.Unlock()
+	deleted := s.loadDeletedArchivePaths()
 	added := 0
 	for _, raw := range roots {
 		root := strings.TrimSpace(raw)
@@ -44,7 +45,7 @@ func (s *Store) SyncArchiveRoots(roots []string) (int, error) {
 		if err != nil || !st.IsDir() {
 			continue
 		}
-		n, err := s.syncArchiveRoot(root)
+		n, err := s.syncArchiveRoot(root, deleted)
 		if err != nil {
 			if s.logger != nil {
 				s.logger.Warnf("[归档根] 扫描 %s 失败：%v", root, err)
@@ -56,7 +57,7 @@ func (s *Store) SyncArchiveRoots(roots []string) (int, error) {
 	return added, nil
 }
 
-func (s *Store) syncArchiveRoot(root string) (int, error) {
+func (s *Store) syncArchiveRoot(root string, deleted map[string]bool) (int, error) {
 	catalogPath := filepath.Join(root, "catalog.db")
 	catalog, err := sql.Open("sqlite", catalogPath)
 	if err == nil {
@@ -89,6 +90,9 @@ func (s *Store) syncArchiveRoot(root string) (int, error) {
 			return nil
 		}
 		abs = filepath.Clean(abs)
+		if deleted[archivePathKey(abs)] {
+			return nil
+		}
 		st, err := os.Stat(abs)
 		if err != nil || st.IsDir() {
 			return nil

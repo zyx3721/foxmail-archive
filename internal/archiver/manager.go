@@ -463,15 +463,19 @@ func (m *Manager) DeleteTask(id string, deleteFiles bool) error {
 	if c != nil || t.Status == store.StatusRunning || t.Status == store.StatusPaused || t.Status == store.StatusWait {
 		return errors.New("任务正在排队或运行中，请先取消再删除")
 	}
-	if deleteFiles {
-		if t.ZipPath != "" {
+	var delErr error
+	if !deleteFiles && strings.TrimSpace(t.ZipPath) != "" && fileExists(t.ZipPath) {
+		delErr = m.st.DeleteTaskKeepArchive(id)
+	} else {
+		if deleteFiles && t.ZipPath != "" {
 			_ = removeFile(t.ZipPath)
 		}
+		delErr = m.st.DeleteTask(id)
+	}
+	if delErr != nil {
+		return delErr
 	}
 	_ = m.idx.DeleteTaskIndex(id)
-	if err := m.st.DeleteTask(id); err != nil {
-		return err
-	}
 	m.emitTask()
 	m.emit("index-updated")
 	return nil

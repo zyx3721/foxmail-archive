@@ -75,6 +75,21 @@ export interface Task {
   end_time: string;
 }
 
+export interface DeletedArchive {
+  id: string;
+  mailbox: string;
+  zip_path: string;
+  archive_dir: string;
+  create_time: string;
+  start_time: string;
+  end_time: string;
+  deleted_at: string;
+  folder_count: number;
+  mail_count: number;
+  total_size: number;
+  missing: boolean;
+}
+
 export interface RetryRecord {
   id: number;
   task_id: string;

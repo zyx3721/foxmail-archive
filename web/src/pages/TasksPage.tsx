@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   api,
+  DeletedArchive,
   fmtDuration,
   fmtSize,
   FolderProgress,
@@ -28,6 +29,7 @@ import {
   Tooltip,
   useToast,
 } from '../ui';
+import RestoreDeletedArchivesModal from './RestoreDeletedArchivesModal';
 
 interface FormState {
   mailbox: string;
@@ -104,6 +106,7 @@ export default function TasksPage({
   const [retryLogTask, setRetryLogTask] = useState<Task | null>(null);
   const [deleteTask, setDeleteTask] = useState<Task | null>(null);
   const [deleteFiles, setDeleteFiles] = useState(false);
+  const [restoreOpen, setRestoreOpen] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [importTargets, setImportTargets] = useState<Task[] | null>(null);
   const [packageTargets, setPackageTargets] = useState<Task[] | null>(null);
@@ -150,7 +153,16 @@ export default function TasksPage({
     queryFn: () => api<{ items: RetryRecord[] }>(`/archive/tasks/${retryLogTask!.id}/retries`),
     enabled: !!retryLogTask,
   });
+  const {
+    data: deletedData,
+    refetch: refetchDeleted,
+    isFetching: deletedLoading,
+  } = useQuery({
+    queryKey: ['deletedArchives'],
+    queryFn: () => api<{ items: DeletedArchive[] }>('/archive/deleted'),
+  });
   const tasks = tasksData?.items || [];
+  const deletedItems = deletedData?.items || [];
   const isWin = overview?.is_win ?? true;
   const backupDir = overview?.backup_dir || '';
   const filtering = !!debouncedMailbox || !!qStatus;
@@ -236,14 +248,49 @@ export default function TasksPage({
         body: { delete_files: deleteFiles },
       }),
     onSuccess: () => {
-      toast('任务已删除', 'ok');
+      toast(
+        deleteFiles ? '任务及归档包已删除' : '任务已删除，保留的归档包可在「恢复已删除归档」中找回',
+        'ok'
+      );
       setDeleteTask(null);
       deleteFoldersState();
       invalidate();
       qc.invalidateQueries({ queryKey: ['browseTasks'] });
+      qc.invalidateQueries({ queryKey: ['deletedArchives'] });
     },
     onError: (e: Error) => toast(e.message, 'err'),
   });
+
+  const restoreMut = useMutation({
+    mutationFn: (ids: string[]) =>
+      api<{ restored: number; failed: { id: string; error: string }[] }>(
+        '/archive/deleted/restore',
+        {
+          body: { ids },
+        }
+      ),
+    onSuccess: res => {
+      const failed = res.failed || [];
+      if (failed.length > 0) {
+        toast(
+          `已恢复 ${res.restored} 条，${failed.length} 条失败：${failed[0].error}`,
+          res.restored > 0 ? 'info' : 'err'
+        );
+      } else {
+        toast(`已恢复 ${res.restored} 条归档记录`, 'ok');
+      }
+      if (res.restored > 0) setRestoreOpen(false);
+      invalidate();
+      qc.invalidateQueries({ queryKey: ['browseTasks'] });
+      qc.invalidateQueries({ queryKey: ['deletedArchives'] });
+    },
+    onError: (e: Error) => toast(e.message, 'err'),
+  });
+
+  const openRestoreModal = () => {
+    setRestoreOpen(true);
+    refetchDeleted();
+  };
 
   const deleteFoldersState = () => {
     if (deleteTask) {
@@ -387,6 +434,30 @@ export default function TasksPage({
     setPicked(allPicked ? new Set() : new Set(pickable.map(t => t.id)));
   };
 
+  const packageRestoreButtons = (
+    <>
+      <Tooltip content="生成 Foxmail 账号目录包（含 messages.db）；可下载 zip 或直接保存到备份库，之后通过「灌入 Foxmail」导入">
+        <Button
+          size="sm"
+          disabled={selectedIds.length === 0}
+          onClick={() => openFoxmailPackage(selectedTasks)}
+        >
+          下载 Foxmail 档案包（{selectedIds.length}）
+        </Button>
+      </Tooltip>
+      <Tooltip content="恢复删除任务记录时保留了 zip 的归档">
+        <Button
+          size="sm"
+          variant="softSuccess"
+          disabled={deletedItems.length === 0}
+          onClick={openRestoreModal}
+        >
+          恢复已删除归档（{deletedItems.length}）
+        </Button>
+      </Tooltip>
+    </>
+  );
+
   let lastError = '';
   void lastError;
 
@@ -493,13 +564,18 @@ export default function TasksPage({
         }
       >
         {tasks.length === 0 ? (
-          <Empty
-            text={
-              filtering
-                ? '没有符合条件的归档记录'
-                : '还没有归档任务。填写上面的邮箱和密码开始第一个任务。'
-            }
-          />
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-end gap-2 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2 dark:border-slate-700 dark:bg-slate-800/40">
+              {packageRestoreButtons}
+            </div>
+            <Empty
+              text={
+                filtering
+                  ? '没有符合条件的归档记录'
+                  : '还没有归档任务。填写上面的邮箱和密码开始第一个任务。'
+              }
+            />
+          </div>
         ) : (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2 dark:border-slate-700 dark:bg-slate-800/40">
@@ -522,15 +598,7 @@ export default function TasksPage({
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <Tooltip content="生成 Foxmail 账号目录包（含 messages.db）；可下载 zip 或直接保存到备份库，之后通过「灌入 Foxmail」导入">
-                  <Button
-                    size="sm"
-                    disabled={selectedIds.length === 0}
-                    onClick={() => openFoxmailPackage(selectedTasks)}
-                  >
-                    下载 Foxmail 档案包（{selectedIds.length}）
-                  </Button>
-                </Tooltip>
+                {packageRestoreButtons}
                 {!isWin && (
                   <Button
                     size="sm"
@@ -1122,7 +1190,11 @@ export default function TasksPage({
         title="删除归档任务"
         danger
         confirmText="确认删除"
-        message={`将删除归档任务记录「${deleteTask?.mailbox || ''}」，此操作不可撤销。`}
+        message={`将删除归档任务记录「${deleteTask?.mailbox || ''}」${
+          deleteFiles
+            ? '，并删除磁盘上的归档 zip，此操作不可撤销。'
+            : '，归档 zip 会保留并可稍后恢复。'
+        }`}
         onCancel={() => setDeleteTask(null)}
         onConfirm={() => deleteMut.mutate()}
       >
@@ -1137,9 +1209,18 @@ export default function TasksPage({
         </label>
         <p className="mt-2 text-xs leading-relaxed text-fg-muted">
           不勾选时只删除任务记录、保留归档
-          zip；下次扫描归档根（打开邮件浏览、设置或重启服务）会重新登记该归档包，并从包内清单恢复文件夹、封数、体积与文件夹进度。
+          zip，并移入「恢复已删除归档」列表；打开邮件浏览、登记/清理归档根或重启服务都不会自动恢复，需要时可点击归档记录右上角的「恢复已删除归档」手动勾选恢复。
         </p>
       </Confirm>
+
+      <RestoreDeletedArchivesModal
+        open={restoreOpen}
+        items={deletedItems}
+        loading={deletedLoading}
+        restoring={restoreMut.isPending}
+        onClose={() => setRestoreOpen(false)}
+        onConfirm={ids => restoreMut.mutate(ids)}
+      />
     </div>
   );
 }

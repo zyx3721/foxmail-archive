@@ -73,6 +73,18 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
     applied_at  TEXT NOT NULL,
     description TEXT
 );
+CREATE TABLE IF NOT EXISTS deleted_archives (
+    id           TEXT PRIMARY KEY,
+    mailbox      TEXT,
+    zip_path     TEXT,
+    archive_dir  TEXT,
+    create_time  TEXT,
+    deleted_at   TEXT NOT NULL,
+    task_json    TEXT NOT NULL,
+    folders_json TEXT NOT NULL DEFAULT '[]',
+    retries_json TEXT NOT NULL DEFAULT '[]'
+);
+CREATE INDEX IF NOT EXISTS idx_deleted_archives_deleted ON deleted_archives(deleted_at DESC);
 `
 
 // Task status values are shared with the Python version.

@@ -52,7 +52,7 @@
 
 ### 归档任务
 
-展示任务状态、进度、文件夹与封数；支持多选批量导入 / 下载 Foxmail 档案包、继续记录、暂停 / 恢复 / 取消 / 继续 / 删除；中断任务继续完成后才生成正式归档包。
+展示任务状态、进度、文件夹与封数；支持多选批量导入 / 下载 Foxmail 档案包、继续记录、暂停 / 恢复 / 取消 / 继续 / 删除 / 恢复已删除归档；中断任务继续完成后才生成正式归档包。
 
 | 归档任务 |
 | :---: |
@@ -264,6 +264,7 @@ GO_BIN=/path/to/go1.20.14/bin/go VERSION=1.0.0 bash scripts/build-mac.sh
 | 系统 | `GET /api/health`、`GET /api/stats`、`GET /api/overview`、`GET/PUT /api/settings`、`GET /api/events`（SSE） |
 | 预检 | `GET /api/probe/state`、`POST /api/probe` |
 | 归档任务 | `GET/POST /api/archive/tasks`、`POST /api/archive/tasks/batch`、`GET /api/archive/tasks/{id}`、`POST /api/archive/tasks/{id}/{pause\|resume\|cancel\|retry\|reveal\|delete}`、`GET /api/archive/tasks/{id}/{folders\|retries}`、`GET /api/archive/tasks/{id}/download?kind=zip\|foxmail`、`GET /api/archive/foxmail-package?ids=<id1,id2>`、`POST /api/archive/foxmail-package/save` |
+| 已删除归档 | `GET /api/archive/deleted`、`POST /api/archive/deleted/restore` |
 | 归档根 | `GET/POST /api/archive/roots`、`POST /api/archive/roots/cleanup` |
 | 导入 Foxmail | `POST /api/archive/import-foxmail`（仅 macOS） |
 | 浏览 | `GET /api/browse/tasks`、`GET /api/browse/tasks/{id}/{folders\|mails\|mail\|raw}`、`GET /api/browse/tasks/{id}/attachment?folder=...&name=...&index=N`、`POST /api/browse/pick-folder`、`POST /api/browse/download`（保存到所选目录，或省略 `dest_dir` 返回 zip） |
@@ -278,7 +279,7 @@ GO_BIN=/path/to/go1.20.14/bin/go VERSION=1.0.0 bash scripts/build-mac.sh
 
 | 存储 | 说明 |
 | --- | --- |
-| `data/tasks.db` | `tasks` / `task_folders` / `retries` / `schema_migrations`：任务、文件夹进度、重试与迁移记录 |
+| `data/tasks.db` | `tasks` / `task_folders` / `retries` / `deleted_archives` / `schema_migrations`：任务、文件夹进度、重试、删除归档快照与迁移记录 |
 | `data/mail_search.db` | `mail_search` / `mail_search_fts` / `mail_search_meta`：检索元数据、FTS5 索引与索引版本 |
 | `data/settings.json` | 归档目录与归档根配置 |
 | `<归档根>/catalog.db` | 归档根下 zip 扫描登记；外部 zip 生成 `root_<sha1>` 合成任务 |

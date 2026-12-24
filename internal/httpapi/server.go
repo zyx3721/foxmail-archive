@@ -998,6 +998,48 @@ func (s *Server) handleArchive(w http.ResponseWriter, r *http.Request, segs []st
 			}
 		}
 		serveFileDownloadAs(w, r, pkg, name)
+	case "deleted":
+		switch {
+		case len(segs) == 1 && r.Method == http.MethodGet:
+			items, err := s.d.Store.ListDeletedArchives()
+			if err != nil {
+				s.failErr(w, 500, err)
+				return
+			}
+			if items == nil {
+				items = []store.DeletedArchive{}
+			}
+			s.ok(w, map[string]any{"items": items})
+		case len(segs) == 2 && segs[1] == "restore" && r.Method == http.MethodPost:
+			var body struct {
+				IDs []string `json:"ids"`
+			}
+			if err := decodeBody(r, &body); err != nil {
+				s.failErr(w, 400, err)
+				return
+			}
+			if len(body.IDs) == 0 {
+				s.fail(w, 400, "ids_required", "请先选择要恢复的归档记录")
+				return
+			}
+			restored, failed, err := s.d.Store.RestoreDeletedArchives(body.IDs)
+			if err != nil {
+				s.failErr(w, 500, err)
+				return
+			}
+			if failed == nil {
+				failed = []store.RestoreFailure{}
+			}
+			if restored > 0 {
+				if s.d.Bus != nil {
+					s.d.Bus.Publish("task-updated")
+				}
+				s.scheduleIndexBackfill()
+			}
+			s.ok(w, map[string]any{"restored": restored, "failed": failed})
+		default:
+			s.fail(w, 404, "not_found", "接口不存在")
+		}
 	case "roots":
 		switch {
 		case len(segs) == 1 && r.Method == http.MethodGet:
