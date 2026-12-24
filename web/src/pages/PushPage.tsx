@@ -326,13 +326,13 @@ export default function PushPage() {
           ) : (
             <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
               {accounts.map(a => (
-                <div
+                <label
                   key={a.name}
                   className={
-                    'rounded-lg border px-3 py-2 ' +
+                    'block rounded-lg border px-3 py-2 transition-colors ' +
                     (a.exists
-                      ? 'border-slate-100 bg-slate-50/60 dark:border-slate-800 dark:bg-slate-800/30'
-                      : 'border-slate-100 dark:border-slate-800')
+                      ? 'cursor-not-allowed border-slate-100 bg-slate-50/60 dark:border-slate-800 dark:bg-slate-800/30'
+                      : 'cursor-pointer border-slate-200 bg-slate-50/70 hover:border-emerald-300 dark:border-slate-700 dark:bg-slate-800/50 dark:hover:border-emerald-700/70')
                   }
                 >
                   <div className="flex items-start gap-2.5">
@@ -356,7 +356,11 @@ export default function PushPage() {
                           </span>
                           <button
                             type="button"
-                            onClick={() => copyText(a.name, '账号名已复制')}
+                            onClick={e => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              copyText(a.name, '账号名已复制');
+                            }}
                             className="text-[11px] font-medium text-blue-600 transition-colors hover:text-blue-700 hover:underline dark:text-blue-400 dark:hover:text-blue-300"
                           >
                             复制账号名
@@ -368,7 +372,7 @@ export default function PushPage() {
                       )}
                     </div>
                   </div>
-                </div>
+                </label>
               ))}
             </div>
           )}
