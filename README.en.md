@@ -46,12 +46,7 @@ Turn "log into Foxmail one mailbox at a time and export" into **one local browse
 
 ### Console
 
-The left-side navigation groups pages into Overview / Archive / Vault / System. Progress is streamed over SSE with automatic reconnect and polling fallback. The top bar provides Foxmail process controls, current-page refresh and a light / dark theme toggle.
-
-- **Overview**: archived-account ratio, archive size, vault and Foxmail account stats, directory paths (including the account registry), a four-column recent-operations table and a platform-aware how-to guide; snapshot caching and asynchronous size calculation keep the first paint from blocking on directory walks.
-- **Archive**: mailbox preflight, archive tasks, batch archive, mail browsing and unified search.
-- **Vault**: vault collection, Foxmail accounts, vault backups, ingest into Foxmail.
-- **System**: operation log and settings.
+Left navigation groups pages into Overview / Archive / Vault / System; live progress is pushed over SSE.
 
 | Overview |
 | :---: |
@@ -59,7 +54,7 @@ The left-side navigation groups pages into Overview / Archive / Vault / System. 
 
 ### Archive tasks
 
-Each task shows its mailbox, status, folder and message counts, a size-based progress bar, current folder and failure count. Expand per-folder progress, multi-select completed tasks for batch import into Foxmail / Foxmail package download, inspect continue logs, pause / resume / cancel / continue / delete tasks or download packages; tasks interrupted by service stop or restart stay resumable and produce the final archive only after Continue completes.
+Shows task status, progress, folder and message counts; supports multi-select batch import / Foxmail package download, continue logs, pause / resume / cancel / continue / delete; interrupted tasks produce the final archive only after Continue completes.
 
 | Archive tasks |
 | :---: |
@@ -67,11 +62,9 @@ Each task shows its mailbox, status, folder and message counts, a size-based pro
 
 ### Mail browsing and full-text search
 
-- The folder tree of an archive appears on the left; paginated messages for the selected folder on the right.
-- Click a message to view its body (HTML rendered in a sandboxed iframe), attachments and the original `.eml` download.
-- Switch to "Search all archives" to search by mailbox, keyword, subject, sender, recipient, attachment name and sent/received date ranges.
-- Results support per-message checkboxes and Select all (selects every result matching the current search, selection kept across pages); clicking Download selected opens the system folder picker (Chrome/Edge use the File System Access API directly) and writes the selected `.eml` files into that folder.
-- Matched keywords and body snippets are highlighted.
+- Browse archived mail in a folder tree, preview bodies and attachments, and download raw `.eml` files.
+- Search within the current mailbox or across all archives; matched keywords and body snippets are highlighted.
+- Check results individually or Select all; choose a local folder and the local service saves `.eml` files directly (name collisions get a numeric suffix, existing files are not overwritten).
 
 | Mail browsing · Folder tree | Mail browsing · Search all archives |
 | :---: | :---: |
@@ -79,7 +72,7 @@ Each task shows its mailbox, status, folder and message counts, a size-based pro
 
 ### Vault and Foxmail ingest
 
-Foxmail Accounts and Vault Backups list local and backed-up account directories, with archive, restore, rename, delete, reveal, copy command and folder statistics. Ingest into Foxmail supports selecting/selecting all accounts for automatic batch ingest, or starting a local read-only IMAP server for manual account setup in Foxmail.
+Lists local and backed-up accounts with archive, restore, rename, delete and reveal; supports automatic batch ingest and the read-only IMAP service.
 
 | Foxmail accounts | Vault backups | Ingest into Foxmail |
 | :---: | :---: | :---: |
@@ -91,32 +84,16 @@ Foxmail Accounts and Vault Backups list local and backed-up account directories,
 
 | Capability | Description |
 | --- | --- |
-| Mailbox preflight | Read-only IMAP statistics per folder: message count, total size and oldest date, plus estimated total size and duration; selected folders can be carried into a task |
-| Archive tasks | Serial task queue with parallel connections inside one task; size-based and per-folder progress; pause, resume, cancel, continue (password required again), recovery after service restart, resume from downloaded files and a 2% failure tolerance |
-| Archive packages | Layered zip (`.eml` files + `归档结构.json` + `邮件清单.csv` + import guide), Foxmail profile package (account directories; download zip or save to the vault for ingest) |
-| Import into Foxmail | On macOS, generate accounts under `Profiles/` and restart Foxmail; on Windows or macOS download the Foxmail package, save it to the vault and import via Ingest into Foxmail |
-| Batch archive | Paste a list of mailboxes with a shared password; per-line passwords, deduplication and per-line skip reasons; mailboxes run one at a time |
-| Mail browsing / search | Browse archived mail in an expandable original folder tree, preview bodies and attachments (images fit the pane width and can be clicked to zoom); real-time full-text search within the current mailbox plus conditional search across all archived mailboxes |
-| Vault collection | Pull a whole mailbox from IMAP into a Foxmail account directory; folder statistics first, then parallel download over `MAIL_WORKERS` (default 4) connections; per-account and per-folder progress; multi-job concurrency, per-job stop, resume after interruption, per-account or all-account resume and elapsed time |
-| Foxmail accounts / Vault | Scan Foxmail data directories and the vault; archive, restore, rename, delete, reveal and copy command; Windows maintains `FMStorage.list` byte-for-byte |
-| Ingest into Foxmail | Built-in read-only IMAP server (default `127.0.0.1:143`) and automatic batch ingest: macOS copies accounts directly into `Profiles/`; Windows uses the built-in template to create non-SSL local accounts and lets Foxmail receive mail automatically; manual mode lets Foxmail create an IMAP account; the read-only service never modifies the vault |
-| Operation log / Settings | History of collect, archive, restore, delete and rename, with search, time/action filters, detail JSON, XLSX / XLS / CSV / TXT export and clear; configure archive directory, archive roots (auto-scan and register external zips in `catalog.db`), vault directory and Foxmail data directory |
-
-### Pages
-
-| Group | Page | Purpose |
-| --- | --- | --- |
-| Overview | Overview | Archive, vault and Foxmail summary, directory paths, recent operations |
-| Archive | Preflight | Count-only inspection to pick folders |
-| Archive | Archive Tasks | Submit tasks, live progress, multi-select batch import/download, continue logs, pause/resume/cancel/continue |
-| Archive | Batch Archive | Submit a list of mailboxes and inspect per-line results |
-| Archive | Mail Browse | Folder browsing, body preview, cross-mailbox search |
-| Vault | Vault Collect | Collect mailboxes into Foxmail account directories |
-| Vault | Foxmail Accounts | Accounts under local `Profiles/` or `Storage/` and archive action |
-| Vault | Vault Backups | Restore, rename, delete and reveal backed-up accounts |
-| Vault | Ingest into Foxmail | Select/select all accounts and batch ingest automatically; start/stop the read-only IMAP service, eligible accounts and live log |
-| System | Operation Log | Collect/archive/restore/delete/rename history |
-| System | Settings | Directory configuration and archive root management |
+| Mailbox preflight | Read-only folder counts, sizes and oldest dates; selected folders can be passed to an archive task |
+| Archive tasks | Serial queue with parallel connections per task; pause / resume / cancel / continue / restart recovery / resume / 2% failure tolerance |
+| Archive packages | Layered zip (`.eml`, structure and manifest, import guide) and Foxmail profile package (account directories; save to vault for ingest) |
+| Import into Foxmail | macOS can generate `Profiles/` accounts directly; Windows / macOS can save the Foxmail package to the vault and import via Ingest into Foxmail |
+| Batch archive | Paste mailbox list with a shared password; per-line passwords, deduplication and per-line skip reasons |
+| Mail browsing / search | Folder tree browsing, body and attachment preview, `.eml` download; per-mailbox and cross-archive search with keyword and snippet highlights |
+| Vault collection | Pull mailboxes from IMAP into Foxmail account directories with `MAIL_WORKERS`; concurrent jobs, stop, resume and per-account delete |
+| Foxmail accounts / Vault | Scan local and vault accounts; archive, restore, rename, delete and reveal; Windows maintains `FMStorage.list` automatically |
+| Ingest into Foxmail | Read-only IMAP service (`127.0.0.1:143`) and automatic batch ingest; macOS copies to `Profiles/`, Windows creates non-SSL local accounts and lets Foxmail receive mail |
+| Operation log / Settings | Collect / archive / restore / delete / rename history with filters and XLSX / XLS / CSV / TXT export; directory and archive root settings |
 
 ## How it works
 
@@ -164,28 +141,12 @@ flowchart TB
     IMAPS <-->|"127.0.0.1:143"| FOX
 ```
 
-1. The browser talks to `127.0.0.1:8765`. The frontend listens to `/api/events` SSE events (`task-updated`, `collect-updated`, `push-log`, `vault-changed`, `index-updated`) and refreshes queries.
-2. Archive tasks run one at a time on a single queue, while each task runs `MAIL_WORKERS` IMAP connections sharing a batch queue:
-   - planning enumerates folders, UIDs and sizes, then splits work into batches of at most 8 MB / 200 messages
-   - existing `.eml` files whose UID prefix is already present count as done for resume
-   - downloads use `UID FETCH (UID BODY.PEEK[])` so server-side seen flags stay untouched
-   - shared progress is flushed to SQLite every 1.5 seconds and pushed over SSE
-3. After downloads finish, the work directory receives `归档结构.json`, `邮件清单.csv` and the import guide, then is zipped and removed. On success the search index is built asynchronously.
-4. Manually cancelling a task packs downloaded messages into `*_已取消.zip`; failures or service stop/restart interruptions keep the work directory for Continue, and interruption never produces a cancelled zip — after restart click Continue and re-enter the password to keep downloading, and the final archive is produced only on completion; continuing a completed task with missing messages first extracts the old zip and re-fetches only missing UIDs.
-5. Vault collection mechanics:
-   - Each job runs its accounts one at a time while multiple jobs may run concurrently, and the same mailbox is never executed by two running jobs at once.
-   - Writes into `.collect-<mailbox>.partial`, then renames on success; a single account downloads queued batches over `MAIL_WORKERS` (1–8, default 4) IMAP connections in parallel while Foxmail index writes stay serialized; each written message commits the temporary account database transaction, so interruption keeps committed progress.
-   - Job state is saved to `data/collect_jobs.json` (without passwords); only unfinished/interrupted jobs are kept while completed and failed jobs are not written, so after a service restart only unfinished jobs are restored (in multi-mailbox jobs completed/failed mailboxes keep their statuses while running/queued mailboxes become resumable), committed progress is read from `.partial` directories; leftover `.partial` directories still produce recoverable jobs.
-   - After stopping, click Resume on an account card or Resume All on the job to continue in the original job after re-entering the password; no new job is created.
-   - After stopping or restoring an interrupted job on startup, the job card shows Delete All and resumable account cards show Delete; confirming removes the job/account record and cleans the matching `.collect-<mailbox>.partial` directory while completed backup accounts stay untouched.
-   - Failed mailbox cards also show a Delete button; clicking it removes that failed mailbox (and the job if no accounts remain) and its `.partial` directory immediately without a confirmation dialog, and no Delete All button is shown on the job card for this case.
-6. Foxmail for Mac account directories are produced by `foxmailprofile`: schema comes from a local template profile when available, otherwise the built-in schema; messages are stored at `Mail/(mailid>>5 &31)/(mailid &31)/<mailid>.mail`.
-7. Ingest into Foxmail supports selecting/selecting all accounts for automatic batch ingest:
-   - macOS: copy backup directories directly into Foxmail `Profiles/` and restart Foxmail.
-   - Windows: create non-SSL local IMAP account shells under `Storage/<original email>/` from the embedded template (directory, `FMStorage.list` and internal email fields use the original address when it fits; oversized addresses fall back to a transparent internal alias), register them in `FMStorage.list`, start the read-only IMAP service and let Foxmail receive mail automatically.
-   - Accounts already present in the Foxmail account directory show an “already exists” badge (界面显示「该账号已存在」) and their checkboxes are disabled; the batch ingest result is kept in backend memory across navigation/refresh, cleared on service restart and replaced by the next ingest.
-   - Manual mode: still starts the read-only IMAP service; `imapserver` reads `messages.db` and `Mail/` by backup directory name or alias and never writes files.
-8. Archive/restore on Windows quits Foxmail when needed and registers or removes accounts in `FMStorage.list` byte-for-byte; macOS identifies accounts by the presence of `messages.db`. On Windows, macOS-format backups in the vault (such as tool-collected accounts) cannot be restored directly; the UI disables restore and directs users to Ingest into Foxmail.
+1. The browser talks to `127.0.0.1:8765`; SSE `/api/events` pushes `task-updated`, `collect-updated`, `push-log`, `vault-changed` and `index-updated`.
+2. Archive tasks run one at a time; within a task `MAIL_WORKERS` connections fetch batches of at most 8 MB / 200 messages via `UID FETCH BODY.PEEK[]`. Existing `.eml` files are skipped for resume; on completion a zip is written and the search index is built asynchronously.
+3. Manual cancellation writes `*_已取消.zip`; failures or service interruption keep the work directory, and Continue re-fetches only missing messages before producing the final archive.
+4. Vault collection writes `.collect-<mailbox>.partial` then renames on success; job state is stored in `data/collect_jobs.json` without passwords and unfinished jobs resume after restart.
+5. Ingest into Foxmail: macOS copies backup directories into `Profiles/`; Windows creates non-SSL local IMAP accounts from the template and lets Foxmail receive mail via the read-only IMAP service.
+6. Archive/restore on Windows quits Foxmail and maintains `FMStorage.list` byte-for-byte; macOS-format backups in the vault cannot be restored directly on Windows and should use Ingest into Foxmail.
 
 ### IMAP fault tolerance
 
@@ -257,18 +218,15 @@ See the detailed Chinese user guide at [docs/使用指南.md](docs/使用指南.
 
 ### Windows package
 
-- Extract to any writable directory (e.g. `D:\FoxmailArchive\`); it contains `foxmail-archive.exe` and `使用说明.txt`.
-- Double-click to run; arguments: `foxmail-archive.exe --port 9000 --no-browser`.
-- Data lives at `<program>\data`, archives at `<program>\archive` and the vault defaults to `<program>\backup`; move those directories together with the program.
-- If the port is busy the program picks the next free port and prints the URL in the launch window; startup logs also show the OS, vault directory, account directory and registry (or a prompt to configure the directory when not detected).
-- Back up `data\`, `archive\` and `backup\`; upgrading means replacing the exe and keeping the data directory.
+- Extract to a writable directory containing `foxmail-archive.exe` and `使用说明.txt`; data, archives and the vault default to `data/`, `archive/` and `backup/` under the program directory.
+- If the port is taken, the next available port is used and printed at startup; to upgrade, replace the executable and keep the data directories.
+- Include `data/`, `archive/` and `backup/` in backups for long-term retention.
 
 ### macOS package
 
-- Extract to get `foxmail-archive`, `启动.command` and `使用说明.txt`.
-- Double-click `启动.command` to run the binary in Terminal and open the browser; or run `./foxmail-archive --port 9000`.
-- Data lives at `data/` next to the binary; keep the location writable.
-- Import into Foxmail requires Foxmail for Mac to be installed and have signed in at least once; Ingest into Foxmail works on both platforms.
+- The archive contains `foxmail-archive`, `启动.command` and `使用说明.txt`; open `启动.command` to start.
+- If Gatekeeper blocks it, right-click `启动.command` → Open, or run `xattr -dr com.apple.quarantine .`.
+- Import into Foxmail requires Foxmail for Mac installed with at least one signed-in account; Ingest into Foxmail works on both platforms.
 
 ### Build from source
 
@@ -281,10 +239,8 @@ GO_BIN=/path/to/go1.20.14/bin/go VERSION=1.0.0 bash scripts/build-win.sh
 GO_BIN=/path/to/go1.20.14/bin/go VERSION=1.0.0 bash scripts/build-mac.sh
 ```
 
-- Both scripts run `npm ci && npm run build` to generate `internal/webui/dist/`, then cross-compile with `CGO_ENABLED=0`.
-- Build metadata is injected via `-ldflags -X` into `foxmail-archive/internal/buildinfo` (`Version` / `Commit` / `BuildDate`): the scripts write `v${VERSION}`, the short commit hash and an Asia/Shanghai build time, visible via `foxmail-archive version`, startup logs and `/api/health`.
-- Pushing a `v*` tag runs `.github/workflows/build.yml`, which tests, builds three packages, generates `SHA256SUMS` and publishes a GitHub Release.
-- A manual `workflow_dispatch` only uploads workflow artifacts without creating a Release; versions containing `alpha/beta/rc/pre` are marked as prereleases.
+- Scripts run `npm ci && npm run build` into `internal/webui/dist/`, then cross-compile and inject `Version` / `Commit` / `BuildDate`.
+- Pushing a `v*` tag runs `.github/workflows/build.yml` to test, package and publish a GitHub Release; `workflow_dispatch` only uploads artifacts.
 
 ### Data directory and upgrades
 
@@ -294,15 +250,12 @@ GO_BIN=/path/to/go1.20.14/bin/go VERSION=1.0.0 bash scripts/build-mac.sh
 
 ## Security boundary
 
-- The tool is for local single-machine use and has **no login system**; HTTP listens on `127.0.0.1` by default. Do not expose it with `--host 0.0.0.0` to a LAN or the internet.
-- All write requests require the `X-Foxmail-Archive: 1` header; `Host` and `Origin` are validated to block cross-site requests from other web pages.
-- Mailbox passwords / app passwords exist only in memory during the request and task lifetime: they are never written to databases, archive zips, logs, `vault.json` or Foxmail configuration; they are dropped when tasks finish, fail or are cancelled.
-- Vault directories containing Windows Foxmail accounts may include plaintext / near-plaintext credentials in `Account.rec0`; treat the vault as sensitive data and reset passwords after archiving offboarding accounts.
-- The read-only IMAP ingest service neither modifies the vault nor Foxmail's data directory; every mutating IMAP command is rejected.
-  - Windows automatic batch ingest quits Foxmail, creates local IMAP account directories and registers them in `FMStorage.list` under the original email (create-only, never overwrite real accounts); legacy alias accounts are migrated automatically; before opening Foxmail the new account is set as the active account so its inbox loads automatically (other folders remain on-demand).
-  - macOS automatic batch ingest copies selected backup directories into `Profiles/`.
-- There is no "write back to IMAP" feature: archiving and backup never write messages to a mailbox server.
-- Logs and error messages never include password fields; continuing a task requires entering the mailbox password again.
+- Local single-machine tool with no login; HTTP listens on `127.0.0.1` only. Do not expose with `--host 0.0.0.0`.
+- Write requests require `X-Foxmail-Archive: 1`, and `Host` / `Origin` are validated against cross-site requests.
+- Mailbox passwords / app passwords exist only in memory during requests and tasks; they are never written to databases, archive zips, logs, `vault.json` or Foxmail configuration.
+- Windows Foxmail accounts in the vault may contain plaintext credentials in `Account.rec0`; treat the vault as sensitive.
+- The read-only IMAP service rejects mutating commands; Windows automatic ingest only creates local IMAP accounts and never overwrites real accounts.
+- There is no write-back to IMAP; archives and backups never write messages to mailbox servers.
 
 ## API summary
 
@@ -310,16 +263,16 @@ All endpoints live under `/api`. Success responses are `{ "ok": true, "data": ..
 
 | Group | Paths |
 | --- | --- |
-| System | `GET /api/health` (includes `version` / `commit` / `build_date`), `GET /api/stats` (completed tasks, archived mail count, actual package size, latest archive time, running tasks), `GET /api/overview` (includes `accounts_dir_name` / `profiles_dir` / `storage_list`), `GET/PUT /api/settings` (`foxmail_root_auto` returns the auto-detected root when unset), `GET /api/events` (SSE) |
+| System | `GET /api/health`, `GET /api/stats`, `GET /api/overview`, `GET/PUT /api/settings`, `GET /api/events` (SSE) |
 | Preflight | `POST /api/probe` |
-| Archive tasks | `GET/POST /api/archive/tasks`, `POST /api/archive/tasks/batch`, `GET /api/archive/tasks/{id}`, `POST /api/archive/tasks/{id}/{pause\|resume\|cancel\|retry\|reveal\|delete}`, `GET /api/archive/tasks/{id}/{folders\|retries}`, `GET /api/archive/tasks/{id}/download?kind=zip\|foxmail`, `GET /api/archive/foxmail-package?ids=<id1,id2>` (Foxmail package download), `POST /api/archive/foxmail-package/save` (save selected account directories directly into the vault) |
-| Archive roots | `GET/POST /api/archive/roots`, `POST /api/archive/roots/cleanup` (auto-scans zips into `<root>/catalog.db` after registration/cleanup) |
+| Archive tasks | `GET/POST /api/archive/tasks`, `POST /api/archive/tasks/batch`, `GET /api/archive/tasks/{id}`, `POST /api/archive/tasks/{id}/{pause\|resume\|cancel\|retry\|reveal\|delete}`, `GET /api/archive/tasks/{id}/{folders\|retries}`, `GET /api/archive/tasks/{id}/download?kind=zip\|foxmail`, `GET /api/archive/foxmail-package?ids=<id1,id2>`, `POST /api/archive/foxmail-package/save` |
+| Archive roots | `GET/POST /api/archive/roots`, `POST /api/archive/roots/cleanup` |
 | Import into Foxmail | `POST /api/archive/import-foxmail` (macOS only) |
-| Browse | `GET /api/browse/tasks`, `GET /api/browse/tasks/{id}/{folders\|mails\|mail\|raw}`, `GET /api/browse/tasks/{id}/attachment?folder=...&name=...&index=N`, `POST /api/browse/download` (save selected search results by `task_id`/`folder`/`name`; with `dest_dir` writes `.eml` files directly into the folder, without it returns a zip), `POST /api/browse/pick-folder` (fallback native folder picker for browsers without File System Access API) |
-| Search | `GET /api/search` (`q`, `subject`, `body`, `sender`, `recipient`, `attachment`, repeatable `mailbox`, `sent_from/to`, `received_from/to`, `page`, `size`; results include `snippet` for highlighting) |
+| Browse | `GET /api/browse/tasks`, `GET /api/browse/tasks/{id}/{folders\|mails\|mail\|raw}`, `GET /api/browse/tasks/{id}/attachment?folder=...&name=...&index=N`, `POST /api/browse/pick-folder`, `POST /api/browse/download` (save into `dest_dir`, or return zip when omitted) |
+| Search | `GET /api/search` (keyword, fields, mailbox, date range and paging; results include `snippet`) |
 | Vault | `GET /api/vault/state`, `POST /api/vault/reveal`, `POST /api/vault/events/clear`, `POST /api/vault/accounts/{archive\|restore\|delete\|rename}`, `POST /api/vault/foxmail/{quit\|open}` |
-| Collect | `POST /api/vault/collect` (`emails`/`text`, `password`, `host`, `port`, `restart`; multiple batches may run concurrently), `POST /api/vault/collect/resume` (`id`, `emails`, `password`; continue selected mailboxes in the original job), `GET /api/vault/collect/status` (`running`, `job`, `recent`), `POST /api/vault/collect/cancel` (`id` stops a specific job; omitting `id` stops the latest running job), `POST /api/vault/collect/delete` (`id`, optional `emails`; delete a stopped/interrupted job or selected mailboxes and clean `.collect-<mailbox>.partial` dirs) |
-| Ingest | `GET /api/push/state`, `POST /api/push/start`, `POST /api/push/stop`, `POST /api/push/ingest` (`accounts`, `port`, `password`; automatic batch ingest by platform) |
+| Collect | `POST /api/vault/collect`, `POST /api/vault/collect/resume`, `GET /api/vault/collect/status`, `POST /api/vault/collect/cancel`, `POST /api/vault/collect/delete` |
+| Ingest | `GET /api/push/state`, `POST /api/push/start`, `POST /api/push/stop`, `POST /api/push/ingest` |
 
 See [docs/使用指南.md](docs/使用指南.md) for parameters and workflows.
 
@@ -327,60 +280,42 @@ See [docs/使用指南.md](docs/使用指南.md) for parameters and workflows.
 
 | Storage | Description |
 | --- | --- |
-| `data/tasks.db` · `tasks` | Archive tasks: mailbox, IMAP host/port, status (0 queued / 1 running / 2 done / 3 failed / 4 paused / 5 cancelled), message counts, sizes, archive path, estimates, error message and Foxmail import info |
-| `data/tasks.db` · `retries` | Retry records for messages, batches and saves |
-| `data/tasks.db` · `task_folders` | Per-folder totals: messages, done messages, total bytes and done bytes |
-| `data/tasks.db` · `schema_migrations` | Applied migration versions |
-| `data/mail_search.db` · `mail_search` | Search index metadata: task, mailbox, folder, file name, dates, sender, recipients, subject, attachments, size |
-| `data/mail_search.db` · `mail_search_fts` | FTS5 full-text index (subject / sender / recipients / body / attachments); queries also use `LIKE` substring matching |
-| `data/mail_search.db` · `mail_search_meta` | Search index metadata (`index_version`); existing indexes are rebuilt once at startup after indexing rules such as attachment detection change |
-| `data/settings.json` | `archive_dir` default archive directory and `archive_roots` registered roots |
-| `<archive root>/catalog.db` · `archives` | Scan registry for zips under archive roots: `id`, `mailbox`, `zip_path`, `zip_size`, `updated_at`; external zips not yet linked to a task get a synthetic `root_<sha1>` task for browsing and search |
-| `data/vault.json` | `backup_dir`, `foxmail_root` and up to 300 `events` records; unknown keys are preserved |
-| `data/collect_jobs.json` | Vault collection job state (up to 20 recent jobs with accounts, progress and errors, without passwords); after restart unfinished jobs are restored and committed progress is read from `.collect-<mailbox>.partial` under the vault |
-| Foxmail account dir | `messages.db` (index and `mail_fts`), `Mail/<a>/<b>/<id>.mail`, `config/key_value.db`, `.mail_archive.json` |
-| Windows `FMStorage.list` | Foxmail account registry, updated byte-for-byte preserving original line endings and encoding |
+| `data/tasks.db` | `tasks` / `task_folders` / `retries` / `schema_migrations`: tasks, folder progress, retries and migrations |
+| `data/mail_search.db` | `mail_search` / `mail_search_fts` / `mail_search_meta`: search metadata, FTS5 index and index version |
+| `data/settings.json` | Archive directory and archive root settings |
+| `<archive-root>/catalog.db` | Scanned archive zip registry; external zips become `root_<sha1>` synthetic tasks |
+| `data/vault.json` | Vault directory, Foxmail root and up to 300 operation events |
+| `data/collect_jobs.json` | Collect job state without passwords; unfinished jobs resume after restart |
+| Foxmail account directory | `messages.db`, `Mail/<a>/<b>/<id>.mail`, `config/key_value.db`, `.mail_archive.json` |
+| Windows `FMStorage.list` | Account registry, byte-level add/remove preserving line endings and encoding |
 
 ## FAQ
 
 ### Login is rejected — what should I check?
 
-Tencent Exmail returns the same kind of rejection for a wrong password, disabled account, IMAP not enabled and too many login attempts. Check in this order:
-
-- Use the shared reset password or an app password generated in the mailbox admin console
-- Make sure the account is not disabled; disabled accounts cannot log in via IMAP
-- Make sure IMAP is enabled in the mailbox admin console
-- Wait a moment and retry; avoid repeated failed logins in a short period
+Check the shared password or app password, whether the account is disabled, and whether IMAP is enabled in the mailbox admin; avoid repeated failed logins.
 
 ### Which browsers work on Windows 7?
 
-The last mainstream browsers for Windows 7 are Chrome 109, Edge 109 and Firefox 115 ESR. IE11 cannot run the modern frontend (Vite 5 + React 18); use one of those browsers.
+Use Chrome 109, Edge 109 or Firefox 115 ESR; IE11 is unsupported.
 
 ### The ingesting account does not appear in Foxmail?
 
-- Verify the IMAP account settings: server `127.0.0.1`, the port shown in the page, **SSL unchecked**, account name equal to a directory listed under "accounts available for ingest", password equal to the displayed password.
-- If Foxmail reports that Tencent Enterprise Mail accounts cannot use non-SSL login and SSL cannot be unchecked: when adding the account manually, use a placeholder address such as `wanhoujun@local.test` for the email account; the read-only service falls back to matching by the local part before `@`. Alternatively use automatic batch ingest.
-- Windows automatic batch ingest requires the default local password `foxmail`; Storage directories and `FMStorage.list` use the original email address. `Account.rec0` fields also use it when it fits; only oversized addresses fall back to a transparent internal alias that is not shown in the UI or logs.
-- Ingested mail arrives as a new account; it does not merge into an existing account with the same name in Foxmail. Prefer the listed directory names.
-- If port 143 is taken, change it to e.g. 1143 in the page, restart the service and update the port in Foxmail.
+Verify server `127.0.0.1`, the port shown in the page, **SSL unchecked**, account name equal to a listed directory name and the displayed password. Automatic batch ingest only supports the local password `foxmail`; if Foxmail rejects non-SSL login, follow the placeholder-address or automatic-ingest instructions on the page.
 
 ### Why does completion say "N messages missing"?
 
-When the server repeatedly fails on individual messages (damaged attachments, per-message timeout, malformed headers), those messages are skipped. If failures stay within the 2% tolerance the task is still marked complete. Click Continue, re-enter the password and already downloaded messages are skipped so only missing parts are fetched.
+Some messages fail after retries; if failures stay within the 2% tolerance the task still completes, and Continue only fetches missing messages after re-entering the password.
 
 ### Can archives be imported into Foxmail / Outlook?
 
-- The layered zip keeps `.eml` files per folder; create matching folders in Outlook / Foxmail and import them manually.
-- On macOS use Import into Foxmail, or download the Foxmail package and extract directories into `Profiles/`.
-- On Windows download the Foxmail package and save it to the vault (or extract it into the vault), then use Ingest into Foxmail.
+- Extract the layered zip and manually import `.eml` files per folder in Outlook / Foxmail.
+- On macOS use Import into Foxmail or extract the Foxmail package into `Profiles/`.
+- On Windows save the Foxmail package to the vault and import it via Ingest into Foxmail.
 
 ### What is `mail_fts` in generated account directories?
 
-When generating a Foxmail account directory the tool tries FTS3, then `fts5(docid UNINDEXED, subject, "from", "to", text)`, then a plain table. The pure-Go SQLite driver only ships FTS5, so the FTS5 compatibility mode is used by default; please report the Foxmail version if opening or searching fails.
-
-### Which port does the console use?
-
-`http://127.0.0.1:8765/` by default. If it is busy the program tries the next 20 ports and prints the actual URL at startup; use `--port` to pin one.
+Tries FTS3 → `fts5(docid UNINDEXED, subject, "from", "to", text)` → plain table; the pure-Go SQLite driver only ships FTS5, so FTS5 compatibility mode is used by default.
 
 ## Repository layout
 
@@ -466,6 +401,3 @@ Released under the [MIT License](LICENSE). You may use, copy, modify, merge, pub
 - **GitHub Issues**: [zyx3721/foxmail-archive/issues](https://github.com/zyx3721/foxmail-archive/issues)
 - **Repository**: [github.com/zyx3721/foxmail-archive](https://github.com/zyx3721/foxmail-archive)
 
----
-
-**If this project helps you, a Star is appreciated!**
