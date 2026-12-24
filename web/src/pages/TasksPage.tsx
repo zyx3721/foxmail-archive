@@ -46,12 +46,34 @@ function taskElapsedSeconds(t: Task): number | null {
   return Math.max(0, Math.round((end - start) / 1000));
 }
 
-const RETRY_KIND_LABEL: Record<string, string> = {
-  batch: '批次',
-  mail: '邮件',
-  save: '保存',
-  continue: '继续',
+const RETRY_KIND_META: Record<string, { label: string; tone: string }> = {
+  batch: { label: '批次', tone: 'purple' },
+  mail: { label: '邮件', tone: 'green' },
+  save: { label: '保存', tone: 'amber' },
+  continue: { label: '继续', tone: 'blue' },
 };
+
+const RETRY_RESULT_META: Record<string, { label: string; tone: string }> = {
+  已提交: { label: '已提交', tone: 'green' },
+  fail: { label: '失败', tone: 'red' },
+  partial: { label: '部分失败', tone: 'amber' },
+  success: { label: '成功', tone: 'green' },
+  成功: { label: '成功', tone: 'green' },
+  恢复: { label: '已恢复', tone: 'green' },
+  已恢复: { label: '已恢复', tone: 'green' },
+};
+
+function retryKindMeta(kind: string): { label: string; tone: string } {
+  return RETRY_KIND_META[kind] || { label: kind || '-', tone: 'slate' };
+}
+
+function retryResultMeta(result: string): { label: string; tone: string } {
+  const key = result.trim();
+  if (RETRY_RESULT_META[key]) return RETRY_RESULT_META[key];
+  if (/成功|恢复|已提交/.test(key)) return { label: key, tone: 'green' };
+  if (/失败|错误|超时/.test(key)) return { label: key, tone: 'red' };
+  return { label: key, tone: 'amber' };
+}
 
 const TASK_STATUS_OPTIONS = [
   { value: '0', label: '排队中' },
@@ -954,8 +976,8 @@ export default function TasksPage({
                     <td className="whitespace-nowrap px-2.5 py-2 text-center font-mono text-[11px] text-fg-muted">
                       {r.at ? r.at.slice(5) : '-'}
                     </td>
-                    <td className="whitespace-nowrap px-2.5 py-2 text-center text-fg-secondary">
-                      {RETRY_KIND_LABEL[r.kind] || r.kind || '-'}
+                    <td className="whitespace-nowrap px-2.5 py-2 text-center">
+                      <Badge tone={retryKindMeta(r.kind).tone}>{retryKindMeta(r.kind).label}</Badge>
                     </td>
                     <td className="px-2.5 py-2 text-center">
                       <Tooltip content={r.target || '-'} wide className="w-full min-w-0">
@@ -969,8 +991,8 @@ export default function TasksPage({
                     </td>
                     <td className="whitespace-nowrap px-2.5 py-2 text-center">
                       {r.result ? (
-                        <Badge tone={/成功|恢复|已提交/.test(r.result) ? 'green' : 'amber'}>
-                          {r.result}
+                        <Badge tone={retryResultMeta(r.result).tone}>
+                          {retryResultMeta(r.result).label}
                         </Badge>
                       ) : (
                         '-'
