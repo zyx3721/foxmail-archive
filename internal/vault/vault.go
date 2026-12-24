@@ -65,6 +65,11 @@ func (s *Service) notify(event string) {
 	}
 }
 
+// NotifyChanged invalidates cached vault state and publishes vault-changed.
+func (s *Service) NotifyChanged() {
+	s.notify("vault-changed")
+}
+
 // VaultSettings are the subset of data/vault.json the UI cares about.
 type VaultSettings struct {
 	BackupDir   string `json:"backup_dir"`

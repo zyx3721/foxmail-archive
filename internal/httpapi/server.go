@@ -831,14 +831,6 @@ func (s *Server) handleArchive(w http.ResponseWriter, r *http.Request, segs []st
 					}
 					target = p
 					cleanup = true
-				case "windows":
-					p, err := s.d.Archiver.BuildWindowsPackage(id)
-					if err != nil {
-						s.failErr(w, 400, err)
-						return
-					}
-					target = p
-					cleanup = true
 				default:
 					s.fail(w, 400, "bad_kind", "不支持的下载类型")
 					return
@@ -908,6 +900,46 @@ func (s *Server) handleArchive(w http.ResponseWriter, r *http.Request, segs []st
 			s.fail(w, 404, "not_found", "接口不存在")
 		}
 	case "foxmail-package":
+		if len(segs) > 1 && segs[1] == "save" {
+			if r.Method != http.MethodPost {
+				s.fail(w, 405, "method_not_allowed", "方法不允许")
+				return
+			}
+			var body struct {
+				IDs []string `json:"ids"`
+			}
+			if err := decodeBody(r, &body); err != nil {
+				s.failErr(w, 400, err)
+				return
+			}
+			seen := map[string]bool{}
+			ids := make([]string, 0, len(body.IDs))
+			for _, id := range body.IDs {
+				id = strings.TrimSpace(id)
+				if id == "" || seen[id] {
+					continue
+				}
+				seen[id] = true
+				ids = append(ids, id)
+			}
+			if len(ids) == 0 {
+				s.fail(w, 400, "ids_required", "请先选择要保存的归档记录")
+				return
+			}
+			backupDir := strings.TrimSpace(s.d.Vault.BackupDir())
+			if backupDir == "" {
+				s.fail(w, 400, "no_backup_dir", "还没有设置备份库目录，请先在「设置」中填写备份库目录")
+				return
+			}
+			items, err := s.d.Archiver.SaveFoxmailProfiles(ids, backupDir)
+			if err != nil {
+				s.failErr(w, 400, err)
+				return
+			}
+			s.d.Vault.NotifyChanged()
+			s.ok(w, map[string]any{"items": items, "backup_dir": backupDir})
+			return
+		}
 		if r.Method != http.MethodGet {
 			s.fail(w, 405, "method_not_allowed", "方法不允许")
 			return

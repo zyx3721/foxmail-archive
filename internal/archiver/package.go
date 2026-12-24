@@ -41,7 +41,7 @@ const guideText = `邮件归档包 —— 导入说明
   1. 推荐：在归档工具里勾选已完成的员工，点「导入 Foxmail」（macOS 本机直接生成账号）。
   2. 手动方式：在 Foxmail 对应账号下按包里目录层级新建同名文件夹，
      全选该文件夹里的 .eml 拖进去即可（「其他文件夹/公司相关」要分两级建）。
-  3. Windows 版 Foxmail 建议下载「Windows 包」，或用「灌入 Foxmail」让 Foxmail 自己收。
+  3. Windows 版 Foxmail 建议下载「Foxmail 档案」并保存到备份库，或用「灌入 Foxmail」让 Foxmail 自己收。
 
 三、导入 Outlook
   Outlook 的「导入/导出」向导只认 .pst / .csv，不支持 .eml 目录批量导入，
@@ -267,20 +267,63 @@ func (m *Manager) foldersFromZip(zipPath, taskID string) []foxmailprofile.Folder
 	return out
 }
 
-const foxmailCopyGuide = `如何复制到 Foxmail
+const foxmailImportGuide = `如何导入 Foxmail
 ========================================
 
+本压缩包里的每个 <邮箱> 目录都是 Foxmail 账号目录（macOS 格式，含 messages.db、Mail/、config/key_value.db 与本工具标记 .mail_archive.json）。
+归档账号不含密码、不联网同步，不影响邮箱服务器上的邮件。
+
+一、macOS
+方式 1：直接放入 Foxmail 账号目录
 1. 完全退出 Foxmail（Cmd+Q，终端 pgrep -x Foxmail 应无输出）。
 2. Finder 里 Cmd+Shift+G，粘贴：
    ~/Library/Containers/com.tencent.Foxmail/Data/Library/Foxmail/Profiles
 3. 把本压缩包里的每个 <邮箱> 目录整个拖进去（不能只拷 Mail/ 或只拷 messages.db，两者必须配套）。
 4. 重新打开 Foxmail，左侧就会出现这些账号，点开就是原文件夹结构。
 
-注意：
+方式 2：放入备份库后通过本工具灌入
+1. 把 <邮箱> 目录解压到本工具「设置」中配置的备份库目录下。
+2. 打开本工具「备份库」页，应识别为 macOS 格式账号（提示不能直接还原属正常）。
+3. 进入「灌入 Foxmail」页启动只读 IMAP 服务，勾选该账号自动批量灌入，或按页面说明手动新建 IMAP 账号收取。
+
+二、Windows
+Windows 版 Foxmail 的 Storage 不能直接读取本格式，请通过备份库 + 灌入：
+1. 把本压缩包里的 <邮箱> 目录整个解压到本工具「设置」中配置的备份库目录下。
+2. 打开本工具「备份库」页，应能看到该账号并显示「macOS 格式」标签。
+3. 进入「灌入 Foxmail」页，勾选该账号自动批量灌入（或按页面说明启动本机只读 IMAP 服务后手动新建账号），由 Foxmail 自己收取邮件。
+
+三、注意
 - 目标机已有同邮箱的真实账号时不要覆盖原目录：把拷进去的目录改名为 <邮箱>.archive，两个账号并存。
 - 更新某员工的归档：退出 Foxmail，用新目录整体替换旧的。
-- 归档账号不含密码、不联网同步，不影响邮箱服务器上的邮件。
+- 备份库目录中的账号不会自动合并到 Foxmail 已有账号；灌入生成的是新账号。
 `
+
+const foxmailGuideFileName = "如何导入Foxmail.txt"
+
+func (m *Manager) templateProfileForExport() string {
+	if !foxmailenv.IsMac {
+		return ""
+	}
+	if root := m.FoxmailRootDir(); root != "" {
+		return foxmailprofile.FindTemplateProfile(filepath.Join(root, "Profiles"))
+	}
+	return ""
+}
+
+func (m *Manager) buildFoxmailProfileDir(outDir string, t *store.Task, tpl string) (int, int, error) {
+	if t.ZipPath == "" || !fileExists(t.ZipPath) {
+		return 0, 0, fmt.Errorf("任务 %s 的归档文件已不在磁盘上", t.Mailbox)
+	}
+	folders := m.foldersFromZip(t.ZipPath, t.ID)
+	written, boxes, err := foxmailprofile.BuildFromZip(outDir, t.Mailbox, t.ZipPath, folders, tpl)
+	if err != nil {
+		return 0, 0, fmt.Errorf("生成 %s 的 Foxmail 档案失败：%w", t.Mailbox, err)
+	}
+	if written <= 0 {
+		return 0, 0, fmt.Errorf("%s 的归档包里没有可导出的邮件", t.Mailbox)
+	}
+	return written, boxes, nil
+}
 
 // BuildFoxmailPackage builds a zip containing Foxmail account directories for the selected tasks.
 func (m *Manager) BuildFoxmailPackage(taskIDs []string) (string, error) {
@@ -296,20 +339,12 @@ func (m *Manager) BuildFoxmailPackage(taskIDs []string) (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(base)
-	tpl := ""
-	if foxmailenv.IsMac {
-		if root := m.FoxmailRootDir(); root != "" {
-			tpl = foxmailprofile.FindTemplateProfile(filepath.Join(root, "Profiles"))
-		}
-	}
+	tpl := m.templateProfileForExport()
 	seen := map[string]bool{}
 	for _, id := range taskIDs {
 		t, err := m.st.GetTask(id)
 		if err != nil || t == nil {
 			return "", errors.New("任务不存在：" + id)
-		}
-		if t.ZipPath == "" || !fileExists(t.ZipPath) {
-			return "", fmt.Errorf("任务 %s 的归档文件已不在磁盘上", t.Mailbox)
 		}
 		name := foxmailprofile.SafeDirName(t.Mailbox)
 		key := strings.ToLower(name)
@@ -317,22 +352,89 @@ func (m *Manager) BuildFoxmailPackage(taskIDs []string) (string, error) {
 			return "", fmt.Errorf("同一次导出里有重复邮箱：%s", t.Mailbox)
 		}
 		seen[key] = true
-		outDir := filepath.Join(base, name)
-		folders := m.foldersFromZip(t.ZipPath, t.ID)
-		written, _, err := foxmailprofile.BuildFromZip(outDir, t.Mailbox, t.ZipPath, folders, tpl)
-		if err != nil {
-			return "", fmt.Errorf("生成 %s 的 Foxmail 档案失败：%w", t.Mailbox, err)
-		}
-		if written <= 0 {
-			return "", fmt.Errorf("%s 的归档包里没有可导出的邮件", t.Mailbox)
+		if _, _, err := m.buildFoxmailProfileDir(filepath.Join(base, name), t, tpl); err != nil {
+			return "", err
 		}
 	}
-	_ = os.WriteFile(filepath.Join(base, "如何复制到Foxmail.txt"), []byte(foxmailCopyGuide), 0o644)
-	outZip := filepath.Join(pkgDir, "mac-profile-"+randomID()+".zip")
+	_ = os.WriteFile(filepath.Join(base, foxmailGuideFileName), []byte(foxmailImportGuide), 0o644)
+	outZip := filepath.Join(pkgDir, "foxmail-profile-"+randomID()+".zip")
 	if err := zipDirectory(base, outZip, ""); err != nil {
 		return "", err
 	}
 	return outZip, nil
+}
+
+// SaveFoxmailProfiles writes selected tasks' Foxmail account directories directly under destDir.
+func (m *Manager) SaveFoxmailProfiles(taskIDs []string, destDir string) ([]map[string]any, error) {
+	if len(taskIDs) == 0 {
+		return nil, errors.New("没有选中归档任务")
+	}
+	destDir = strings.TrimSpace(destDir)
+	if destDir == "" {
+		return nil, errors.New("还没有设置备份库目录，请先在「设置」中填写备份库目录")
+	}
+	destDir = filepath.Clean(destDir)
+	if st, err := os.Stat(destDir); err != nil || !st.IsDir() {
+		return nil, fmt.Errorf("备份库目录不存在或不是文件夹：%s", destDir)
+	}
+	type saveItem struct {
+		task *store.Task
+		name string
+	}
+	tpl := m.templateProfileForExport()
+	seen := map[string]bool{}
+	items := make([]saveItem, 0, len(taskIDs))
+	for _, id := range taskIDs {
+		t, err := m.st.GetTask(id)
+		if err != nil || t == nil {
+			return nil, errors.New("任务不存在：" + id)
+		}
+		if t.ZipPath == "" || !fileExists(t.ZipPath) {
+			return nil, fmt.Errorf("任务 %s 的归档文件已不在磁盘上", t.Mailbox)
+		}
+		name := foxmailprofile.SafeDirName(t.Mailbox)
+		key := strings.ToLower(name)
+		if seen[key] {
+			return nil, fmt.Errorf("同一次保存里有重复邮箱：%s", t.Mailbox)
+		}
+		seen[key] = true
+		target := filepath.Join(destDir, name)
+		if _, err := os.Stat(target); err == nil {
+			return nil, fmt.Errorf("备份库已存在同名目录：%s，请先改名或删除后重试", name)
+		} else if !os.IsNotExist(err) {
+			return nil, fmt.Errorf("检查备份库目录失败：%w", err)
+		}
+		items = append(items, saveItem{task: t, name: name})
+	}
+	tempDir, err := os.MkdirTemp(destDir, ".foxmail-save-")
+	if err != nil {
+		return nil, fmt.Errorf("创建临时目录失败：%w", err)
+	}
+	defer os.RemoveAll(tempDir)
+	results := make([]map[string]any, 0, len(items))
+	for _, it := range items {
+		mails, boxes, err := m.buildFoxmailProfileDir(filepath.Join(tempDir, it.name), it.task, tpl)
+		if err != nil {
+			return nil, err
+		}
+		results = append(results, map[string]any{
+			"task_id": it.task.ID, "mailbox": it.task.Mailbox,
+			"dir": filepath.Join(destDir, it.name), "mails": mails, "boxes": boxes,
+		})
+	}
+	moved := make([]string, 0, len(items))
+	for _, it := range items {
+		src := filepath.Join(tempDir, it.name)
+		dst := filepath.Join(destDir, it.name)
+		if err := os.Rename(src, dst); err != nil {
+			for _, p := range moved {
+				_ = os.RemoveAll(p)
+			}
+			return nil, fmt.Errorf("写入备份库失败：%w", err)
+		}
+		moved = append(moved, dst)
+	}
+	return results, nil
 }
 
 func (m *Manager) FoxmailRootDir() string {
@@ -340,95 +442,10 @@ func (m *Manager) FoxmailRootDir() string {
 	return foxmailenv.FoxmailRoot(v.FoxmailRoot)
 }
 
-const windowsImportGuide = `Windows 版 Foxmail 导入说明
-========================================
-
-1. 解压本压缩包，按包里的目录在 Foxmail 里建同名文件夹（层级相同）。
-2. 右键文件夹 → 导入邮件 → 选中对应目录里的全部 .eml，每个文件夹导一次。
-3. 如果 Foxmail 问是否把邮件同步到服务器，一定选「否」，否则会写进现在的邮箱。
-4. 建议先拿一个文件夹试 10 封，确认日期、附件正常再全量导入。
-
-提示：
-- 也可以在本工具的「灌入 Foxmail」页启动本机只读邮箱服务，让 Foxmail 自己把备份库里的邮件收进去。
-- 邮件清单.csv 记录每封邮件的文件夹、时间、发件人、主题、文件名。
-`
-
-// BuildWindowsPackage builds the generic Windows import zip (folders of .eml + lists + guide).
-func (m *Manager) BuildWindowsPackage(taskID string) (string, error) {
-	t, err := m.st.GetTask(taskID)
-	if err != nil || t == nil {
-		return "", errors.New("任务不存在")
-	}
-	if t.ZipPath == "" || !fileExists(t.ZipPath) {
-		return "", errors.New("归档文件已不在磁盘上（可能被移动或删除）")
-	}
-	pkgDir := filepath.Join(m.cfg.TmpDir, "packages")
-	base := filepath.Join(pkgDir, "win-src-"+randomID())
-	mailRoot := filepath.Join(base, foxmailprofile.SafeDirName(t.Mailbox))
-	if err := os.MkdirAll(mailRoot, 0o755); err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(base)
-	zr, err := zip.OpenReader(t.ZipPath)
-	if err != nil {
-		return "", err
-	}
-	defer zr.Close()
-	for _, f := range zr.File {
-		if f.FileInfo().IsDir() {
-			continue
-		}
-		rel := strings.TrimPrefix(strings.ReplaceAll(f.Name, "\\", "/"), "/")
-		baseName := filepath.Base(rel)
-		var dst string
-		if strings.HasSuffix(strings.ToLower(baseName), ".eml") {
-			disp := store.NormalizeFolderFromEntry(rel)
-			dir := winFolderDir(mailRoot, disp)
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				return "", err
-			}
-			dst = filepath.Join(dir, mailparse.SafeFilename(baseName, 200))
-		} else if baseName == "邮件清单.csv" || baseName == "归档结构.json" {
-			dst = filepath.Join(mailRoot, baseName)
-		} else {
-			continue
-		}
-		rc, err := f.Open()
-		if err != nil {
-			continue
-		}
-		out, err := os.Create(dst)
-		if err == nil {
-			_, _ = io.Copy(out, rc)
-			_ = out.Close()
-		}
-		_ = rc.Close()
-	}
-	_ = os.WriteFile(filepath.Join(mailRoot, "Windows导入说明.txt"), []byte(windowsImportGuide), 0o644)
-	outZip := filepath.Join(pkgDir, "windows-package-"+randomID()+".zip")
-	if err := zipDirectory(base, outZip, ""); err != nil {
-		return "", err
-	}
-	return outZip, nil
-}
-
-func winFolderDir(root, display string) string {
-	parts := strings.Split(strings.ReplaceAll(display, "\\", "/"), "/")
-	dir := root
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			continue
-		}
-		dir = filepath.Join(dir, mailparse.SafeFilename(p, 80))
-	}
-	return dir
-}
-
 // ImportTasksToFoxmail generates profiles directly into Foxmail for Mac's Profiles directory.
 func (m *Manager) ImportTasksToFoxmail(taskIDs []string) ([]map[string]any, error) {
 	if !foxmailenv.IsMac {
-		return nil, errors.New("仅 macOS 支持一键导入本机 Foxmail；Windows 请下载「Windows 包」或使用「灌入 Foxmail」")
+		return nil, errors.New("仅 macOS 支持一键导入本机 Foxmail；Windows 请下载「Foxmail 档案」保存到备份库后通过「灌入 Foxmail」导入")
 	}
 	if len(taskIDs) == 0 {
 		return nil, errors.New("没有选中归档任务")

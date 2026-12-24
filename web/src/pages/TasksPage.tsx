@@ -77,6 +77,8 @@ export default function TasksPage({
   const [deleteFiles, setDeleteFiles] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [importTargets, setImportTargets] = useState<Task[] | null>(null);
+  const [packageTargets, setPackageTargets] = useState<Task[] | null>(null);
+  const [packageMode, setPackageMode] = useState<'download' | 'save'>('download');
   const [qMailbox, setQMailbox] = useState('');
   const [qStatus, setQStatus] = useState('');
   const [debouncedMailbox, setDebouncedMailbox] = useState('');
@@ -121,6 +123,7 @@ export default function TasksPage({
   });
   const tasks = tasksData?.items || [];
   const isWin = overview?.is_win ?? true;
+  const backupDir = overview?.backup_dir || '';
   const filtering = !!debouncedMailbox || !!qStatus;
   const pickable = tasks.filter(t => t.status === '2' && !!t.zip_path);
   const selectedIds = Array.from(picked);
@@ -223,6 +226,21 @@ export default function TasksPage({
     }
   };
 
+  const saveProfileMut = useMutation({
+    mutationFn: (ids: string[]) =>
+      api<{ items: unknown[]; backup_dir: string }>('/archive/foxmail-package/save', {
+        body: { ids },
+      }),
+    onSuccess: res => {
+      toast(`已保存 ${res.items.length} 个 Foxmail 账号档案到备份库`, 'ok');
+      setPackageTargets(null);
+      qc.invalidateQueries({ queryKey: ['vaultState'] });
+      qc.invalidateQueries({ queryKey: ['pushState'] });
+      qc.invalidateQueries({ queryKey: ['overview'] });
+    },
+    onError: (e: Error) => toast(e.message, 'err'),
+  });
+
   const importMut = useMutation({
     mutationFn: (ids: string[]) =>
       api<{ items: unknown[] }>('/archive/import-foxmail', { body: { ids } }),
@@ -298,16 +316,33 @@ export default function TasksPage({
     createMut.mutate();
   };
 
-  const download = (id: string, kind: string) => {
-    if (kind === 'foxmail' || kind === 'windows')
-      toast('正在生成导入包，大邮箱可能需要几十秒…', 'info');
+  const download = (id: string, kind: 'zip' | 'foxmail') => {
+    if (kind === 'foxmail') toast('正在生成 Foxmail 档案包，大邮箱可能需要几十秒…', 'info');
     window.location.href = `/api/archive/tasks/${id}/download?kind=${kind}`;
   };
 
   const downloadFoxmailPackage = (ids: string[]) => {
     if (ids.length === 0) return;
-    toast('正在生成 Mac 档案包，大邮箱可能需要几十秒…', 'info');
+    toast('正在生成 Foxmail 档案包，大邮箱可能需要几十秒…', 'info');
     window.location.href = `/api/archive/foxmail-package?ids=${encodeURIComponent(ids.join(','))}`;
+  };
+
+  const openFoxmailPackage = (targets: Task[]) => {
+    if (targets.length === 0) return;
+    setPackageMode('download');
+    setPackageTargets(targets);
+  };
+
+  const confirmFoxmailPackage = () => {
+    if (!packageTargets) return;
+    if (packageMode === 'save') {
+      saveProfileMut.mutate(packageTargets.map(t => t.id));
+      return;
+    }
+    const ids = packageTargets.map(t => t.id);
+    setPackageTargets(null);
+    if (ids.length === 1) download(ids[0], 'foxmail');
+    else downloadFoxmailPackage(ids);
   };
 
   const togglePicked = (id: string) => {
@@ -457,13 +492,15 @@ export default function TasksPage({
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  size="sm"
-                  disabled={selectedIds.length === 0}
-                  onClick={() => downloadFoxmailPackage(selectedIds)}
-                >
-                  下载 Mac 档案包（{selectedIds.length}）
-                </Button>
+                <Tooltip content="生成 Foxmail 账号目录包（含 messages.db）；可下载 zip 或直接保存到备份库，之后通过「灌入 Foxmail」导入">
+                  <Button
+                    size="sm"
+                    disabled={selectedIds.length === 0}
+                    onClick={() => openFoxmailPackage(selectedTasks)}
+                  >
+                    下载 Foxmail 档案包（{selectedIds.length}）
+                  </Button>
+                </Tooltip>
                 {!isWin && (
                   <Button
                     size="sm"
@@ -626,15 +663,20 @@ export default function TasksPage({
                       )}
                       {zipReady && (
                         <>
-                          <Button size="sm" variant="primary" onClick={() => download(t.id, 'zip')}>
-                            下载 zip
-                          </Button>
-                          <Button size="sm" onClick={() => download(t.id, 'foxmail')}>
-                            Mac 档案
-                          </Button>
-                          <Button size="sm" onClick={() => download(t.id, 'windows')}>
-                            Windows 包
-                          </Button>
+                          <Tooltip content="原始归档包（分层 .eml + 清单 + 结构 + 说明），用于存档或手动导入 Outlook / Foxmail">
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              onClick={() => download(t.id, 'zip')}
+                            >
+                              下载 zip
+                            </Button>
+                          </Tooltip>
+                          <Tooltip content="Foxmail 账号目录包（含 messages.db）；可下载 zip 或直接保存到备份库，之后通过「灌入 Foxmail」导入">
+                            <Button size="sm" onClick={() => openFoxmailPackage([t])}>
+                              Foxmail 档案
+                            </Button>
+                          </Tooltip>
                           {!isWin && (
                             <Button
                               size="sm"
@@ -926,6 +968,81 @@ export default function TasksPage({
             </table>
           </div>
         )}
+      </Modal>
+
+      <Modal
+        open={!!packageTargets}
+        title={
+          packageTargets && packageTargets.length === 1
+            ? `Foxmail 档案 · ${packageTargets[0].mailbox}`
+            : `下载 Foxmail 档案包（${packageTargets?.length || 0}）`
+        }
+        onClose={() => {
+          if (!saveProfileMut.isPending) setPackageTargets(null);
+        }}
+        footer={
+          <>
+            <Button disabled={saveProfileMut.isPending} onClick={() => setPackageTargets(null)}>
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              disabled={saveProfileMut.isPending || (packageMode === 'save' && !backupDir)}
+              onClick={confirmFoxmailPackage}
+            >
+              {saveProfileMut.isPending
+                ? '保存中…'
+                : packageMode === 'save'
+                  ? '保存到备份库'
+                  : '下载档案 zip'}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-sm leading-relaxed text-fg-secondary">
+          <p>
+            每个归档会生成一个 Foxmail 账号目录（含 <code>messages.db</code> 与 <code>Mail/</code>
+            ），可导入 Foxmail 或放入备份库后通过「灌入 Foxmail」导入。
+          </p>
+          <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-700 dark:bg-slate-800/50">
+            <label className="flex cursor-pointer items-start gap-2">
+              <input
+                type="radio"
+                name="foxmail-package-mode"
+                className="mt-0.5 h-4 w-4 accent-blue-600"
+                checked={packageMode === 'download'}
+                onChange={() => setPackageMode('download')}
+              />
+              <span>
+                <span className="block font-medium text-fg">下载 Foxmail 档案包（zip）</span>
+                <span className="mt-0.5 block text-xs text-fg-muted">
+                  自行选择保存位置；macOS 可解压到 Profiles，Windows 可解压到备份库后再灌入。
+                </span>
+              </span>
+            </label>
+            <label className="flex cursor-pointer items-start gap-2">
+              <input
+                type="radio"
+                name="foxmail-package-mode"
+                className="mt-0.5 h-4 w-4 accent-blue-600"
+                checked={packageMode === 'save'}
+                onChange={() => setPackageMode('save')}
+              />
+              <span>
+                <span className="block font-medium text-fg">直接保存到备份库目录</span>
+                <span className="mt-0.5 block text-xs text-fg-muted">
+                  保存后可在「备份库」页看到账号，再通过「灌入 Foxmail」导入；同名目录不会覆盖。
+                </span>
+                <span className="mt-1 block break-all font-mono text-[11px] text-fg-muted">
+                  {backupDir || '尚未设置备份库目录（请先到「设置」填写）'}
+                </span>
+              </span>
+            </label>
+          </div>
+          <p className="text-xs text-fg-muted">
+            压缩包内附「如何导入Foxmail.txt」，包含 macOS 与 Windows 两种导入方式说明。
+          </p>
+        </div>
       </Modal>
 
       <Confirm

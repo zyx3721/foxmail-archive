@@ -151,18 +151,60 @@ func TestProbeAndArchiveEndToEnd(t *testing.T) {
 	if hits == 0 {
 		t.Fatal("search index has no rows for archived mail")
 	}
-	// Windows package builder
-	wPkg, err := m.BuildWindowsPackage(task.ID)
-	if err != nil || !fileExists(wPkg) {
-		t.Fatalf("windows package: %v", err)
-	}
-	_ = os.Remove(wPkg)
-	// Mac profile package builder (works on any OS)
-	macPkg, err := m.BuildFoxmailPackage([]string{task.ID})
-	if err != nil || !fileExists(macPkg) {
+	// Foxmail profile package builder (works on any OS)
+	foxPkg, err := m.BuildFoxmailPackage([]string{task.ID})
+	if err != nil || !fileExists(foxPkg) {
 		t.Fatalf("foxmail package: %v", err)
 	}
-	_ = os.Remove(macPkg)
+	fzr, err := zip.OpenReader(foxPkg)
+	if err != nil {
+		t.Fatalf("open foxmail package: %v", err)
+	}
+	hasGuide := false
+	hasProfile := false
+	for _, f := range fzr.File {
+		if f.Name == "如何导入Foxmail.txt" {
+			hasGuide = true
+			rc, _ := f.Open()
+			data, _ := io.ReadAll(rc)
+			_ = rc.Close()
+			if !strings.Contains(string(data), "Windows") || !strings.Contains(string(data), "备份库") {
+				t.Fatalf("foxmail guide missing Windows/backup instructions: %s", string(data))
+			}
+		}
+		if strings.HasSuffix(f.Name, "/messages.db") {
+			hasProfile = true
+		}
+	}
+	_ = fzr.Close()
+	_ = os.Remove(foxPkg)
+	if !hasGuide || !hasProfile {
+		t.Fatalf("foxmail package layout unexpected: guide=%v profile=%v", hasGuide, hasProfile)
+	}
+
+	// SaveFoxmailProfiles writes account directories directly into the backup dir.
+	backupDir := filepath.Join(base, "backup")
+	if err := os.MkdirAll(backupDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	items, err := m.SaveFoxmailProfiles([]string{task.ID}, backupDir)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("save foxmail profiles: items=%v err=%v", items, err)
+	}
+	profileDir := filepath.Join(backupDir, "zhangsan@example.com")
+	if !fileExists(filepath.Join(profileDir, "messages.db")) || !fileExists(filepath.Join(profileDir, "config", "key_value.db")) ||
+		!fileExists(filepath.Join(profileDir, "Mail")) && !dirExists(filepath.Join(profileDir, "Mail")) {
+		t.Fatalf("saved profile missing files: %s", profileDir)
+	}
+	if marker := filepath.Join(profileDir, ".mail_archive.json"); !fileExists(marker) {
+		t.Fatalf("saved profile missing marker: %s", marker)
+	}
+	if leftovers, _ := filepath.Glob(filepath.Join(backupDir, ".foxmail-save-*")); len(leftovers) > 0 {
+		t.Fatalf("temp save dirs not cleaned: %v", leftovers)
+	}
+	if _, err := m.SaveFoxmailProfiles([]string{task.ID}, backupDir); err == nil || !strings.Contains(err.Error(), "已存在同名目录") {
+		t.Fatalf("expected duplicate dir error, got %v", err)
+	}
 }
 
 func TestShutdownInterruptKeepsWorkDirAndContinueSucceeds(t *testing.T) {
