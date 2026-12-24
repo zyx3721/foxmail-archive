@@ -346,14 +346,41 @@ export default function TasksPage({
 
   const importMut = useMutation({
     mutationFn: (ids: string[]) =>
-      api<{ items: unknown[] }>('/archive/import-foxmail', { body: { ids } }),
-    onSuccess: (_res, ids) => {
-      toast(
-        ids.length > 1
-          ? `已导入 ${ids.length} 个账号到 Foxmail（如未安装会提示）`
-          : '已生成账号档案并重启 Foxmail（如未安装会提示）',
-        'ok'
-      );
+      api<{
+        items: unknown[];
+        report?: {
+          created: number;
+          skipped: number;
+          failed: number;
+          opened?: boolean;
+          open_error?: string;
+        } | null;
+      }>('/archive/import-foxmail', { body: { ids } }),
+    onSuccess: (res, ids) => {
+      const report = res.report;
+      if (report) {
+        if (report.open_error) {
+          toast(`已导入 ${report.created} 个账号，但${report.open_error}`, 'warn');
+        } else if (report.failed > 0) {
+          toast(
+            `导入完成：成功 ${report.created}，跳过 ${report.skipped}，失败 ${report.failed}`,
+            'warn'
+          );
+        } else if (report.created === 0 && report.skipped > 0) {
+          toast(`所选 ${report.skipped} 个账号已存在于 Foxmail，未重复创建`, 'info');
+        } else if (report.created === 0) {
+          toast('没有可导入的账号', 'info');
+        } else {
+          toast(`已导入 ${report.created} 个账号到 Foxmail，将通过本机只读服务自动收取`, 'ok');
+        }
+      } else {
+        toast(
+          ids.length > 1
+            ? `已导入 ${ids.length} 个账号到 Foxmail（如未安装会提示）`
+            : '已生成账号档案并重启 Foxmail（如未安装会提示）',
+          'ok'
+        );
+      }
       setImportTargets(null);
       setPicked(prev => {
         const next = new Set(prev);
@@ -362,6 +389,7 @@ export default function TasksPage({
       });
       invalidate();
       qc.invalidateQueries({ queryKey: ['vaultState'] });
+      qc.invalidateQueries({ queryKey: ['pushState'] });
     },
     onError: (e: Error) => toast(e.message, 'err'),
   });
@@ -619,16 +647,14 @@ export default function TasksPage({
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {packageRestoreButtons}
-                {!isWin && (
-                  <Button
-                    size="sm"
-                    variant="softSuccess"
-                    disabled={selectedIds.length === 0 || importMut.isPending}
-                    onClick={() => setImportTargets(selectedTasks)}
-                  >
-                    导入 Foxmail（{selectedIds.length}）
-                  </Button>
-                )}
+                <Button
+                  size="sm"
+                  variant="softSuccess"
+                  disabled={selectedIds.length === 0 || importMut.isPending}
+                  onClick={() => setImportTargets(selectedTasks)}
+                >
+                  导入 Foxmail（{selectedIds.length}）
+                </Button>
               </div>
             </div>
             {tasks.map(t => {
@@ -1200,8 +1226,9 @@ export default function TasksPage({
           ))}
         </ul>
         <p className="mt-3 text-xs leading-relaxed text-fg-muted">
-          每个归档会在 Foxmail 生成独立账号，还原原文件夹结构；导入前会自动退出
-          Foxmail，完成后重新打开。同名真实账号不会被覆盖。
+          {isWin
+            ? 'Windows 会先把归档账号写入备份库，再复用「灌入 Foxmail」自动创建独立账号并打开 Foxmail；同名真实账号不会被覆盖。'
+            : '每个归档会在 Foxmail 生成独立账号，还原原文件夹结构；导入前会自动退出 Foxmail，完成后重新打开。同名真实账号不会被覆盖。'}
         </p>
       </Confirm>
 

@@ -1091,6 +1091,15 @@ func (s *Server) handleArchive(w http.ResponseWriter, r *http.Request, segs []st
 			s.failErr(w, 400, err)
 			return
 		}
+		if foxmailenv.IsWindows {
+			results, report, err := s.importTasksToFoxmailWindows(body.IDs)
+			if err != nil {
+				s.failErr(w, 400, err)
+				return
+			}
+			s.ok(w, map[string]any{"items": results, "report": report})
+			return
+		}
 		results, err := s.d.Archiver.ImportTasksToFoxmail(body.IDs)
 		if err != nil {
 			s.failErr(w, 400, err)
@@ -1461,6 +1470,95 @@ func (s *Server) handlePush(w http.ResponseWriter, r *http.Request, segs []strin
 	default:
 		s.fail(w, 404, "not_found", "接口不存在")
 	}
+}
+
+func (s *Server) ensurePushForWindowsImport() (int, error) {
+	running, port, pwd := s.d.Push.Status()
+	if running {
+		if pwd != foxmailenv.WindowsIngestPassword {
+			return 0, fmt.Errorf("本机只读 IMAP 服务口令不是 %s，请先在「灌入 Foxmail」页改回默认口令并重启服务", foxmailenv.WindowsIngestPassword)
+		}
+		return port, nil
+	}
+	port, err := s.d.Push.Start(143, foxmailenv.WindowsIngestPassword)
+	if err == nil {
+		return port, nil
+	}
+	// 默认 143 被占用时改用系统分配的本地空闲端口，账号模板会写入实际端口。
+	ln, listenErr := net.Listen("tcp", "127.0.0.1:0")
+	if listenErr != nil {
+		return 0, err
+	}
+	freePort := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	if fallbackPort, fallbackErr := s.d.Push.Start(freePort, foxmailenv.WindowsIngestPassword); fallbackErr == nil {
+		return fallbackPort, nil
+	}
+	return 0, err
+}
+
+func (s *Server) importTasksToFoxmailWindows(ids []string) ([]map[string]any, *vault.IngestReport, error) {
+	if len(ids) == 0 {
+		return nil, nil, errors.New("没有选中归档任务")
+	}
+	backupDir := strings.TrimSpace(s.d.Vault.BackupDir())
+	if backupDir == "" {
+		return nil, nil, errors.New("还没有设置备份库目录，请先在「设置」中填写备份库目录")
+	}
+	items, err := s.d.Archiver.EnsureFoxmailProfiles(ids, backupDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	accounts := make([]string, 0, len(items))
+	for _, item := range items {
+		dir, _ := item["dir"].(string)
+		name := filepath.Base(dir)
+		if name == "" || name == "." || name == string(filepath.Separator) {
+			return items, nil, errors.New("生成的归档账号目录名不合法")
+		}
+		accounts = append(accounts, name)
+	}
+	port, err := s.ensurePushForWindowsImport()
+	if err != nil {
+		return items, nil, err
+	}
+	report, err := s.d.Vault.BatchIngestWindows(accounts, port)
+	if err != nil {
+		return items, nil, err
+	}
+	if report != nil {
+		s.d.Push.SetLastIngestReport(report)
+		if report.Created > 0 {
+			s.d.Push.AddLog(fmt.Sprintf("归档记录导入 Foxmail 完成：新建 %d 个，跳过 %d 个，失败 %d 个", report.Created, report.Skipped, report.Failed))
+		}
+	}
+	succeeded := map[string]bool{}
+	if report != nil {
+		for _, ri := range report.Items {
+			if ri.Status == "created" || ri.Status == "skipped" {
+				succeeded[strings.ToLower(ri.Name)] = true
+			}
+		}
+	}
+	now := store.NowStr()
+	changed := false
+	for _, item := range items {
+		id, _ := item["task_id"].(string)
+		dir, _ := item["dir"].(string)
+		mails, _ := item["mails"].(int)
+		if id == "" || dir == "" || !succeeded[strings.ToLower(filepath.Base(dir))] {
+			continue
+		}
+		if err := s.d.Store.UpdateTask(id, map[string]any{
+			"foxmail_profile": dir, "foxmail_time": now, "foxmail_mails": mails,
+		}); err == nil {
+			changed = true
+		}
+	}
+	if changed && s.d.Bus != nil {
+		s.d.Bus.Publish("task-updated")
+	}
+	return items, report, nil
 }
 
 func fileExists(p string) bool {
