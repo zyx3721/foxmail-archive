@@ -46,6 +46,16 @@ export default function SettingsPage() {
     },
     onError: (e: Error) => toast(e.message, 'err'),
   });
+  const setDefaultMut = useMutation({
+    mutationFn: (archiveDir: string) =>
+      api('/settings', { method: 'PUT', body: { archive_dir: archiveDir } }),
+    onSuccess: (_res, archiveDir) => {
+      toast(`已将 ${archiveDir} 设为默认归档目录`, 'ok');
+      setForm(f => ({ ...f, archive_dir: archiveDir }));
+      invalidate();
+    },
+    onError: (e: Error) => toast(e.message, 'err'),
+  });
   const cleanupMut = useMutation({
     mutationFn: () =>
       api<{ removed: string[]; roots: string[] }>('/archive/roots/cleanup', {
@@ -139,7 +149,18 @@ export default function SettingsPage() {
               className="flex items-center justify-between gap-2 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 px-3 py-2"
             >
               <span className="break-all font-mono text-xs text-fg">{r}</span>
-              {r === data.archive_dir && <Badge tone="blue">当前默认</Badge>}
+              {r === data.archive_dir ? (
+                <Badge tone="blue">当前默认</Badge>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="softSuccess"
+                  disabled={setDefaultMut.isPending}
+                  onClick={() => setDefaultMut.mutate(r)}
+                >
+                  设为默认
+                </Button>
+              )}
             </div>
           ))}
           {(data.archive_roots || []).length === 0 && <Empty text="还没有登记归档根目录" />}
