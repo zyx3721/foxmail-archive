@@ -107,9 +107,8 @@ export default function RestoreDeletedArchivesModal({
                     <span className="break-all text-sm font-medium text-fg">
                       {d.mailbox || '(未知邮箱)'}
                     </span>
-                    <Badge tone="slate">
-                      {d.folder_count} 个文件夹 · {d.mail_count} 封
-                    </Badge>
+                    <Badge tone="purple">{d.folder_count} 个文件夹</Badge>
+                    <Badge tone="blue">{d.mail_count} 封</Badge>
                     <Badge tone="slate">{fmtSize(d.total_size)}</Badge>
                     {d.missing && <Badge tone="red">zip 不存在</Badge>}
                   </span>
