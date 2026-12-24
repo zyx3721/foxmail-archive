@@ -86,6 +86,9 @@ const TASK_STATUS_OPTIONS = [
   { value: '5', label: '已取消' },
 ];
 
+const IMPORT_FOXMAIL_TIP =
+  '把所选归档导入本机 Foxmail；Windows 会先写入备份库并通过本机只读服务自动收取，macOS 会生成独立账号并重启 Foxmail';
+
 export default function TasksPage({
   prefill,
   onConsumePrefill,
@@ -660,14 +663,16 @@ export default function TasksPage({
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-end gap-2 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2 dark:border-slate-700 dark:bg-slate-800/40">
               {packageRestoreButtons}
-              <Button
-                size="sm"
-                variant="primary"
-                disabled={selectedIds.length === 0 || importMut.isPending}
-                onClick={() => setImportTargets(selectedTasks)}
-              >
-                导入 Foxmail（{selectedIds.length}）
-              </Button>
+              <Tooltip content={IMPORT_FOXMAIL_TIP}>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={selectedIds.length === 0 || importMut.isPending}
+                  onClick={() => setImportTargets(selectedTasks)}
+                >
+                  导入 Foxmail（{selectedIds.length}）
+                </Button>
+              </Tooltip>
               <Button
                 size="sm"
                 variant="softDanger"
@@ -711,14 +716,16 @@ export default function TasksPage({
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {packageRestoreButtons}
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={selectedIds.length === 0 || importMut.isPending}
-                  onClick={() => setImportTargets(selectedTasks)}
-                >
-                  导入 Foxmail（{selectedIds.length}）
-                </Button>
+                <Tooltip content={IMPORT_FOXMAIL_TIP}>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={selectedIds.length === 0 || importMut.isPending}
+                    onClick={() => setImportTargets(selectedTasks)}
+                  >
+                    导入 Foxmail（{selectedIds.length}）
+                  </Button>
+                </Tooltip>
                 <Button
                   size="sm"
                   variant="softDanger"
@@ -908,14 +915,16 @@ export default function TasksPage({
                             </Button>
                           </Tooltip>
                           {!isWin && (
-                            <Button
-                              size="sm"
-                              variant="softSuccess"
-                              disabled={importMut.isPending}
-                              onClick={() => setImportTargets([t])}
-                            >
-                              导入 Foxmail
-                            </Button>
+                            <Tooltip content="把该归档生成独立 Foxmail 账号并导入本机 Foxmail">
+                              <Button
+                                size="sm"
+                                variant="softSuccess"
+                                disabled={importMut.isPending}
+                                onClick={() => setImportTargets([t])}
+                              >
+                                导入 Foxmail
+                              </Button>
+                            </Tooltip>
                           )}
                           <Button
                             size="sm"
@@ -1327,14 +1336,21 @@ export default function TasksPage({
         open={!!deleteTask}
         title="删除归档任务"
         danger
-        confirmText="确认删除"
+        confirmText={deleteMut.isPending ? '删除中…' : '确认删除'}
+        confirmDisabled={deleteMut.isPending}
+        cancelDisabled={deleteMut.isPending}
         message={`将删除归档任务记录「${deleteTask?.mailbox || ''}」${
           deleteFiles
             ? '，并删除磁盘上的归档 zip，此操作不可撤销。'
             : '，归档 zip 会保留并可稍后恢复。'
         }`}
-        onCancel={() => setDeleteTask(null)}
-        onConfirm={() => deleteMut.mutate()}
+        onCancel={() => {
+          if (!deleteMut.isPending) setDeleteTask(null);
+        }}
+        onConfirm={() => {
+          if (deleteMut.isPending) return;
+          deleteMut.mutate();
+        }}
       >
         <label className="mt-3 flex cursor-pointer items-center gap-2 text-sm text-fg-secondary">
           <input
@@ -1356,6 +1372,7 @@ export default function TasksPage({
         danger
         confirmText={deleteAllMut.isPending ? '删除中…' : '确认删除'}
         confirmDisabled={deleteAllMut.isPending || selectedIds.length === 0}
+        cancelDisabled={deleteAllMut.isPending}
         message={
           <>
             将删除所选的 {selectedIds.length} 条归档任务记录
@@ -1367,7 +1384,10 @@ export default function TasksPage({
         onCancel={() => {
           if (!deleteAllMut.isPending) setDeleteAllOpen(false);
         }}
-        onConfirm={() => deleteAllMut.mutate()}
+        onConfirm={() => {
+          if (deleteAllMut.isPending || selectedIds.length === 0) return;
+          deleteAllMut.mutate();
+        }}
       >
         <label className="mt-3 flex cursor-pointer items-center gap-2 text-sm text-fg-secondary">
           <input

@@ -76,11 +76,12 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
   });
   const renameMut = useMutation({
     mutationFn: () =>
-      api('/vault/accounts/rename', {
+      api<{ name: string; warnings?: string[] }>('/vault/accounts/rename', {
         body: { name: renameTarget?.dir || '', new_name: newName.trim() },
       }),
-    onSuccess: () => {
-      toast('改名成功', 'ok');
+    onSuccess: res => {
+      const warning = (res?.warnings || [])[0];
+      toast(warning ? `改名成功；${warning}` : '改名成功', warning ? 'warn' : 'ok');
       setRenameTarget(null);
       invalidate();
     },
@@ -535,8 +536,9 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
         open={!!deleteNames}
         title={deleteBatch ? `删除备份（${deleteNames?.length || 0}）` : '删除备份'}
         danger
-        confirmText="确认删除"
+        confirmText={deleteMut.isPending ? '删除中…' : '确认删除'}
         confirmDisabled={!deleteConfirmed || deleteMut.isPending}
+        cancelDisabled={deleteMut.isPending}
         message={
           <div className="space-y-2">
             <p>
@@ -581,10 +583,12 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
           </div>
         }
         onCancel={() => {
+          if (deleteMut.isPending) return;
           setDeleteNames(null);
           setDeleteConfirm('');
         }}
         onConfirm={() => {
+          if (deleteMut.isPending) return;
           if (deleteNames && deleteConfirmed) deleteMut.mutate(deleteNames);
         }}
       />
@@ -610,7 +614,9 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
       >
         <Field
           label="新目录名"
-          hint={'不能包含 / 或 \\，不要以 . 开头。建议：姓名_邮箱，例如 张三_zhangsan@sunline.cn'}
+          hint={
+            '不能包含 / 或 \\，不要以 . 开头。建议：姓名_邮箱，例如 张三_zhangsan@sunline.cn；改名会同步更新账号目录内的邮箱身份信息'
+          }
         >
           <Input value={newName} onChange={e => setNewName(e.target.value)} autoFocus />
         </Field>
