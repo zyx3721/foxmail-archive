@@ -34,6 +34,7 @@ type SearchParams struct {
 	Sender       string
 	Recipient    string
 	Attachment   string
+	TaskID       string
 	Mailboxes    []string
 	SentFrom     string
 	SentTo       string
@@ -352,6 +353,10 @@ func buildSearchWhere(p SearchParams) (string, []any) {
 	addLike("sender", p.Sender)
 	addLike("recipients", p.Recipient)
 	addLike("attachments", p.Attachment)
+	if id := strings.TrimSpace(p.TaskID); id != "" {
+		where += " AND s.task_id = ?"
+		args = append(args, id)
+	}
 	if len(p.Mailboxes) > 0 {
 		ph := make([]string, 0, len(p.Mailboxes))
 		for _, m := range p.Mailboxes {

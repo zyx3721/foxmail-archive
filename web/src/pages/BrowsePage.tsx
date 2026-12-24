@@ -167,12 +167,13 @@ export default function BrowsePage() {
         '/search' +
           qs({
             q: mailboxTerm,
+            task_id: taskId,
             mailbox: selectedTask?.mailbox || '',
             page: mailboxPage,
             size: 50,
           })
       ),
-    enabled: !!selectedTask?.mailbox && mailboxTerm !== '' && mode === 'folders',
+    enabled: !!taskId && !!selectedTask?.mailbox && mailboxTerm !== '' && mode === 'folders',
   });
   const mailboxSearchActive = mailboxTerm.length > 0;
 
@@ -474,7 +475,11 @@ export default function BrowsePage() {
                     items={mailboxSearchQ.data?.items || []}
                     total={mailboxSearchQ.data?.total || 0}
                     fetchAll={() =>
-                      fetchAllSearchItems({ q: mailboxTerm, mailbox: selectedTask?.mailbox || '' })
+                      fetchAllSearchItems({
+                        q: mailboxTerm,
+                        task_id: taskId,
+                        mailbox: selectedTask?.mailbox || '',
+                      })
                     }
                     resetKey={`mailbox:${taskId}:${mailboxTerm}`}
                     terms={[mailboxTerm]}

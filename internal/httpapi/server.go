@@ -410,8 +410,8 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	params := store.SearchParams{
 		Q: q.Get("q"), Subject: q.Get("subject"), Body: q.Get("body"),
 		Sender: q.Get("sender"), Recipient: q.Get("recipient"), Attachment: q.Get("attachment"),
-		Mailboxes: q["mailbox"],
-		SentFrom:  q.Get("sent_from"), SentTo: q.Get("sent_to"),
+		TaskID: q.Get("task_id"), Mailboxes: q["mailbox"],
+		SentFrom: q.Get("sent_from"), SentTo: q.Get("sent_to"),
 		ReceivedFrom: q.Get("received_from"), ReceivedTo: q.Get("received_to"),
 		Page: qInt(r, "page", 1), Size: qInt(r, "size", 50),
 	}

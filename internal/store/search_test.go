@@ -123,6 +123,35 @@ func TestSearchIndexAndManifest(t *testing.T) {
 	}
 }
 
+func TestSearchTaskIDFilter(t *testing.T) {
+	dir := t.TempDir()
+	zipPath := filepath.Join(dir, "archive.zip")
+	makeArchiveZip(t, zipPath)
+	idx, err := OpenSearch(filepath.Join(dir, "search.db"), nil)
+	if err != nil {
+		t.Fatalf("open search: %v", err)
+	}
+	defer idx.Close()
+	if err := idx.IndexArchive("t1", "same@example.com", zipPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := idx.IndexArchive("t2", "same@example.com", zipPath); err != nil {
+		t.Fatal(err)
+	}
+	total, items, err := idx.Search(SearchParams{Q: "登录"})
+	if err != nil || total != 2 || len(items) != 2 {
+		t.Fatalf("unscoped search: total=%d items=%d err=%v", total, len(items), err)
+	}
+	total, items, err = idx.Search(SearchParams{Q: "登录", TaskID: "t1"})
+	if err != nil || total != 1 || len(items) != 1 || items[0].TaskID != "t1" {
+		t.Fatalf("task scoped search: total=%d items=%+v err=%v", total, items, err)
+	}
+	allTotal, minimal, err := idx.SearchAllMinimal(SearchParams{Q: "登录", TaskID: "t2"})
+	if err != nil || allTotal != 1 || len(minimal) != 1 || minimal[0].TaskID != "t2" {
+		t.Fatalf("task scoped minimal search: total=%d items=%+v err=%v", allTotal, minimal, err)
+	}
+}
+
 func TestFolderDirNameAndNormalize(t *testing.T) {
 	if got := FolderDirName(1, "收件箱"); got != "001_收件箱" {
 		t.Fatalf("FolderDirName: %q", got)
