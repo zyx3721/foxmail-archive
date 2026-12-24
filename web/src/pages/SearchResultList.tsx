@@ -98,6 +98,7 @@ export default function SearchResultList({
       });
       if (picked.canceled || !picked.path) return;
       setDownloading(true);
+      toast(`正在保存 ${targets.length} 封邮件到 ${picked.path}…`, 'info');
       const res = await api<{ saved: number; dir: string }>('/browse/download', {
         body: {
           items: targets.map(it => ({

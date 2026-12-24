@@ -295,7 +295,7 @@ export async function fetchAllSearchItems(
   const all: SearchItem[] = [];
   let page = 1;
   let total = Number.POSITIVE_INFINITY;
-  while (all.length < total && page <= 10000) {
+  while (all.length < total) {
     const res = await api<{ total: number; items: SearchItem[] }>(
       '/search' + qs({ ...params, page, size: 200 } as Record<string, string | number | string[]>)
     );
