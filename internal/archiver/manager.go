@@ -133,6 +133,8 @@ type Manager struct {
 
 	probeMu    sync.Mutex
 	probeState *ProbeState
+
+	backupMu sync.Mutex
 }
 
 func NewManager(cfg *config.Config, st *store.Store, idx *store.SearchIndex, logger *logx.Logger) *Manager {

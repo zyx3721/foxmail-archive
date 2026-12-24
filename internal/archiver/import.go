@@ -6,10 +6,26 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"foxmail-archive/internal/foxmailprofile"
 	"foxmail-archive/internal/store"
 )
+
+// renameProfileDir renames a freshly built profile into the backup dir, retrying briefly on Windows locks.
+func renameProfileDir(src, dst string) error {
+	var err error
+	for attempt := 0; attempt < 4; attempt++ {
+		err = os.Rename(src, dst)
+		if err == nil {
+			return nil
+		}
+		if attempt < 3 {
+			time.Sleep(time.Duration(100*(attempt+1)) * time.Millisecond)
+		}
+	}
+	return err
+}
 
 func foxmailProfileReady(dir string) bool {
 	st, err := os.Stat(filepath.Join(dir, "messages.db"))
@@ -23,6 +39,8 @@ func foxmailProfileReady(dir string) bool {
 // EnsureFoxmailProfiles writes selected tasks' Foxmail account directories into destDir.
 // Existing complete profiles are reused; missing profiles are generated from the archive zip.
 func (m *Manager) EnsureFoxmailProfiles(taskIDs []string, destDir string) ([]map[string]any, error) {
+	m.backupMu.Lock()
+	defer m.backupMu.Unlock()
 	if len(taskIDs) == 0 {
 		return nil, errors.New("没有选中归档任务")
 	}
@@ -97,16 +115,30 @@ func (m *Manager) EnsureFoxmailProfiles(taskIDs []string, destDir string) ([]map
 			p.mails, p.boxes = mails, boxes
 		}
 		moved := make([]string, 0, len(plans))
+		cleanupMoved := func() {
+			for _, dst := range moved {
+				_ = os.RemoveAll(dst)
+			}
+		}
 		for i := range plans {
 			p := &plans[i]
 			if p.reused {
 				continue
 			}
-			if err := os.Rename(filepath.Join(tempDir, p.name), p.target); err != nil {
-				for _, dst := range moved {
-					_ = os.RemoveAll(dst)
+			if st, err := os.Stat(p.target); err == nil {
+				if st.IsDir() && foxmailProfileReady(p.target) {
+					p.reused = true
+					continue
 				}
-				return nil, fmt.Errorf("写入备份库失败：%w", err)
+				cleanupMoved()
+				return nil, fmt.Errorf("备份库已存在同名目录且不是完整的 Foxmail 账号：%s", p.name)
+			} else if !os.IsNotExist(err) {
+				cleanupMoved()
+				return nil, fmt.Errorf("检查备份库目录失败：%w", err)
+			}
+			if err := renameProfileDir(filepath.Join(tempDir, p.name), p.target); err != nil {
+				cleanupMoved()
+				return nil, fmt.Errorf("写入备份库失败（目标目录可能被 Foxmail、杀毒软件或资源管理器占用，请稍后重试）：%w", err)
 			}
 			moved = append(moved, p.target)
 		}

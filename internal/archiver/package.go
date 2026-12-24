@@ -366,6 +366,8 @@ func (m *Manager) BuildFoxmailPackage(taskIDs []string) (string, error) {
 
 // SaveFoxmailProfiles writes selected tasks' Foxmail account directories directly under destDir.
 func (m *Manager) SaveFoxmailProfiles(taskIDs []string, destDir string) ([]map[string]any, error) {
+	m.backupMu.Lock()
+	defer m.backupMu.Unlock()
 	if len(taskIDs) == 0 {
 		return nil, errors.New("没有选中归档任务")
 	}
@@ -426,11 +428,22 @@ func (m *Manager) SaveFoxmailProfiles(taskIDs []string, destDir string) ([]map[s
 	for _, it := range items {
 		src := filepath.Join(tempDir, it.name)
 		dst := filepath.Join(destDir, it.name)
-		if err := os.Rename(src, dst); err != nil {
+		if _, err := os.Stat(dst); err == nil {
 			for _, p := range moved {
 				_ = os.RemoveAll(p)
 			}
-			return nil, fmt.Errorf("写入备份库失败：%w", err)
+			return nil, fmt.Errorf("备份库已存在同名目录：%s，请先改名或删除后重试", it.name)
+		} else if !os.IsNotExist(err) {
+			for _, p := range moved {
+				_ = os.RemoveAll(p)
+			}
+			return nil, fmt.Errorf("检查备份库目录失败：%w", err)
+		}
+		if err := renameProfileDir(src, dst); err != nil {
+			for _, p := range moved {
+				_ = os.RemoveAll(p)
+			}
+			return nil, fmt.Errorf("写入备份库失败（目标目录可能被 Foxmail、杀毒软件或资源管理器占用，请稍后重试）：%w", err)
 		}
 		moved = append(moved, dst)
 	}
