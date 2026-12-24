@@ -59,7 +59,7 @@
 
 ### 归档任务
 
-展示每个任务的邮箱、状态、文件夹数与封数、按体积计算的进度条、当前文件夹与失败数；支持逐文件夹进度展开、多选已完成任务批量导入 Foxmail / 下载 Mac 档案包、查看继续记录、暂停 / 恢复 / 取消 / 继续 / 删除与下载各类归档包；服务停止或重启时任务保留为已中断，继续完成后才生成正式归档包。
+展示每个任务的邮箱、状态、文件夹数与封数、按体积计算的进度条、当前文件夹与失败数；支持逐文件夹进度展开、多选已完成任务批量导入 Foxmail / 下载 Foxmail 档案包、查看继续记录、暂停 / 恢复 / 取消 / 继续 / 删除与下载各类归档包；服务停止或重启时任务保留为已中断，继续完成后才生成正式归档包。
 
 | 归档任务 |
 | :---: |
@@ -70,7 +70,8 @@
 - 左侧为归档任务的文件夹树，右侧按文件夹分页列出邮件。
 - 点击邮件即可查看正文（HTML 在沙箱 iframe 中渲染）、附件列表与原始 `.eml` 下载。
 - 切换「搜索全部归档」后可按邮箱、全文关键词、主题、发件人、收件人、附件名与收发日期范围检索。
-- 搜索结果支持逐封勾选、全选本页（跨页保留选择）并批量下载 zip，命中的关键词与正文摘要会高亮显示。
+- 搜索结果支持逐封勾选、全选本页（跨页保留选择），点击「下载所选」后弹出本机文件夹选择框，把所选 `.eml` 直接保存到目标文件夹。
+- 命中的关键词与正文摘要会高亮显示。
 
 | 邮件浏览 · 文件夹树 | 邮件浏览 · 搜索全部归档 |
 | :---: | :---: |
@@ -92,8 +93,8 @@
 | --- | --- |
 | 邮箱预检 | 只读连接 IMAP，统计每个文件夹的邮件数、体积与最早邮件日期，给出预估总大小与耗时；勾选文件夹后可一键带入归档任务 |
 | 归档任务 | 单队列串行执行、单任务内部多连接并行；按体积计算进度与文件夹级进度；支持暂停、恢复、取消、继续（重新输入密码）、服务重启中断恢复、断点续传与失败 2% 容差 |
-| 归档产物 | 分层 zip（`.eml` + `归档结构.json` + `邮件清单.csv` + 导入说明）、Mac 档案包、Windows 导入包 |
-| 导入 Foxmail | macOS 可一键生成 `Profiles/` 账号并重启 Foxmail；Windows 下载 Windows 包，或用「灌入 Foxmail」让客户端自己收信 |
+| 归档产物 | 分层 zip（`.eml` + `归档结构.json` + `邮件清单.csv` + 导入说明）、Foxmail 档案包（账号目录，可下载 zip 或保存到备份库后灌入） |
+| 导入 Foxmail | macOS 可一键生成 `Profiles/` 账号并重启 Foxmail；Windows / macOS 均可下载「Foxmail 档案」保存到备份库后通过「灌入 Foxmail」导入 |
 | 批量归档 | 一次粘贴一批邮箱与统一密码；支持行内单独密码、自动去重、逐行返回跳过原因；多个邮箱串行排队 |
 | 邮件浏览 / 检索 | 按原文件夹树展开浏览归档邮件、预览正文与附件（图片自适应宽度并支持点击放大）；支持当前邮箱实时全文检索与跨全部已归档邮箱条件检索 |
 | 备份库采集 | 直连 IMAP 把整个邮箱抓成 Foxmail 账号目录；先统计文件夹再按 `MAIL_WORKERS`（默认 4）多连接并行下载；显示账号与文件夹进度；支持多任务并发、任务内单独停止、中断后按账号或全部继续采集与耗时显示 |
@@ -238,7 +239,7 @@ flowchart TB
 1. 打开「设置」，确认默认归档目录与备份库目录（默认 `<程序目录>/backup`，可改为其他绝对路径）；Foxmail 数据目录未配置时会自动探测，也可手动填写。
 2. 进入「邮箱预检」，填写邮箱地址、密码 / 客户端授权码与 IMAP 服务器（腾讯企业邮默认 `imap.exmail.qq.com:993`），勾选要归档的文件夹。
 3. 点击「按所选开始归档」，确认邮箱、密码与选区后点「开始归档」，在「归档任务」查看实时进度。
-4. 完成后下载分层 zip、Mac 档案或 Windows 包；也可在「邮件浏览」直接查看、勾选下载与全文检索（命中关键词高亮）。
+4. 完成后下载分层 zip 或「Foxmail 档案」（可下载 zip 或直接保存到备份库后再灌入 Foxmail）；也可在「邮件浏览」直接查看、勾选保存到本地文件夹与全文检索（命中关键词高亮）。
 5. 需要长期保管账号时，使用「备份库采集」生成账号目录，或到「Foxmail 账号」把已有账号存档；查看时再还原，或用「灌入 Foxmail」让 Foxmail 自己收信。
 
 ### 3. 命令行
@@ -311,10 +312,10 @@ GO_BIN=/path/to/go1.20.14/bin/go VERSION=1.0.0 bash scripts/build-mac.sh
 | --- | --- |
 | 系统 | `GET /api/health`（含 `version` / `commit` / `build_date`）、`GET /api/stats`（完成任务/累计封数/实际打包体积/最近归档/进行中任务）、`GET /api/overview`（含 `accounts_dir_name` / `profiles_dir` / `storage_list`）、`GET/PUT /api/settings`（未配置时 `foxmail_root_auto` 返回自动探测结果）、`GET /api/events`（SSE） |
 | 预检 | `POST /api/probe` |
-| 归档任务 | `GET/POST /api/archive/tasks`、`POST /api/archive/tasks/batch`、`GET /api/archive/tasks/{id}`、`POST /api/archive/tasks/{id}/{pause\|resume\|cancel\|retry\|reveal\|delete}`、`GET /api/archive/tasks/{id}/{folders\|retries}`、`GET /api/archive/tasks/{id}/download?kind=zip\|foxmail\|windows`、`GET /api/archive/foxmail-package?ids=<id1,id2>`（批量下载 Mac 档案包） |
+| 归档任务 | `GET/POST /api/archive/tasks`、`POST /api/archive/tasks/batch`、`GET /api/archive/tasks/{id}`、`POST /api/archive/tasks/{id}/{pause\|resume\|cancel\|retry\|reveal\|delete}`、`GET /api/archive/tasks/{id}/{folders\|retries}`、`GET /api/archive/tasks/{id}/download?kind=zip\|foxmail`、`GET /api/archive/foxmail-package?ids=<id1,id2>`（下载 Foxmail 档案包）、`POST /api/archive/foxmail-package/save`（把所选账号目录直接保存到备份库） |
 | 归档根 | `GET/POST /api/archive/roots`、`POST /api/archive/roots/cleanup`（登记/清理后自动扫描 zip 并写入 `<归档根>/catalog.db`） |
 | 导入 Foxmail | `POST /api/archive/import-foxmail`（仅 macOS 生效） |
-| 浏览 | `GET /api/browse/tasks`、`GET /api/browse/tasks/{id}/{folders\|mails\|mail\|raw}`、`GET /api/browse/tasks/{id}/attachment?folder=...&name=...&index=N`、`POST /api/browse/download`（按所选搜索结果 `task_id`/`folder`/`name` 打包下载 zip，单次上限 1000 封） |
+| 浏览 | `GET /api/browse/tasks`、`GET /api/browse/tasks/{id}/{folders\|mails\|mail\|raw}`、`GET /api/browse/tasks/{id}/attachment?folder=...&name=...&index=N`、`POST /api/browse/download`（按所选搜索结果 `task_id`/`folder`/`name` 保存；传 `dest_dir` 时直接写入 `.eml` 到目标文件夹，不传时返回 zip，单次上限 1000 封）、`POST /api/browse/pick-folder`（弹出本机原生文件夹选择框） |
 | 检索 | `GET /api/search`（`q`、`subject`、`body`、`sender`、`recipient`、`attachment`、`mailbox` 可重复、`sent_from/to`、`received_from/to`、`page`、`size`；结果含 `snippet` 正文摘要供高亮） |
 | 备份库 | `GET /api/vault/state`、`POST /api/vault/reveal`、`POST /api/vault/events/clear`、`POST /api/vault/accounts/{archive\|restore\|delete\|rename}`、`POST /api/vault/foxmail/{quit\|open}` |
 | 采集 | `POST /api/vault/collect`（`emails`/`text`、`password`、`host`、`port`、`restart`，可并发提交多批）、`POST /api/vault/collect/resume`（`id`、`emails`、`password`，在原任务内继续指定邮箱）、`GET /api/vault/collect/status`（`running`、`job`、`recent`）、`POST /api/vault/collect/cancel`（`id` 停止指定任务；省略 `id` 停止最新运行中任务）、`POST /api/vault/collect/delete`（`id`，可选 `emails`；删除停止/中断任务或指定邮箱并清理 `.collect-<邮箱>.partial`） |
@@ -369,9 +370,9 @@ Win7 能使用的最后主流浏览器是 Chrome 109、Edge 109 与 Firefox 115 
 
 ### 归档后能否导入 Foxmail / Outlook？
 
-- 分层 zip 与 Windows 包解压后按文件夹目录存放 `.eml`，可在 Foxmail / Outlook 中按目录新建文件夹后导入。
-- macOS 可直接用「导入 Foxmail」或下载「Mac 档案」复制到 `Profiles/`。
-- Windows 可下载「Windows 包」，或用「灌入 Foxmail」让 Foxmail 自己收信。
+- 分层 zip 解压后按文件夹目录存放 `.eml`，可在 Outlook / Foxmail 中按目录新建文件夹后手动导入。
+- macOS 可直接用「导入 Foxmail」，或下载「Foxmail 档案」解压到 `Profiles/`。
+- Windows 可下载「Foxmail 档案」并保存到备份库（或解压到备份库目录），再用「灌入 Foxmail」让 Foxmail 自己收信。
 
 ### 生成账号目录的 `mail_fts` 是什么？
 

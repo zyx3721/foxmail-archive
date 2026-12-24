@@ -59,7 +59,7 @@ The left-side navigation groups pages into Overview / Archive / Vault / System. 
 
 ### Archive tasks
 
-Each task shows its mailbox, status, folder and message counts, a size-based progress bar, current folder and failure count. Expand per-folder progress, multi-select completed tasks for batch import into Foxmail / Mac package download, inspect continue logs, pause / resume / cancel / continue / delete tasks or download packages; tasks interrupted by service stop or restart stay resumable and produce the final archive only after Continue completes.
+Each task shows its mailbox, status, folder and message counts, a size-based progress bar, current folder and failure count. Expand per-folder progress, multi-select completed tasks for batch import into Foxmail / Foxmail package download, inspect continue logs, pause / resume / cancel / continue / delete tasks or download packages; tasks interrupted by service stop or restart stay resumable and produce the final archive only after Continue completes.
 
 | Archive tasks |
 | :---: |
@@ -70,7 +70,8 @@ Each task shows its mailbox, status, folder and message counts, a size-based pro
 - The folder tree of an archive appears on the left; paginated messages for the selected folder on the right.
 - Click a message to view its body (HTML rendered in a sandboxed iframe), attachments and the original `.eml` download.
 - Switch to "Search all archives" to search by mailbox, keyword, subject, sender, recipient, attachment name and sent/received date ranges.
-- Results support per-message checkboxes, select all on page (selection kept across pages) and batch zip download, with matched keywords and body snippets highlighted.
+- Results support per-message checkboxes and select all on page (selection kept across pages); clicking Download selected opens a native folder picker and writes the selected `.eml` files directly into that folder.
+- Matched keywords and body snippets are highlighted.
 
 | Mail browsing · Folder tree | Mail browsing · Search all archives |
 | :---: | :---: |
@@ -92,8 +93,8 @@ Foxmail Accounts and Vault Backups list local and backed-up account directories,
 | --- | --- |
 | Mailbox preflight | Read-only IMAP statistics per folder: message count, total size and oldest date, plus estimated total size and duration; selected folders can be carried into a task |
 | Archive tasks | Serial task queue with parallel connections inside one task; size-based and per-folder progress; pause, resume, cancel, continue (password required again), recovery after service restart, resume from downloaded files and a 2% failure tolerance |
-| Archive packages | Layered zip (`.eml` files + `归档结构.json` + `邮件清单.csv` + import guide), Mac profile package, Windows import package |
-| Import into Foxmail | On macOS, generate accounts under `Profiles/` and restart Foxmail; on Windows download the Windows package or use Ingest into Foxmail |
+| Archive packages | Layered zip (`.eml` files + `归档结构.json` + `邮件清单.csv` + import guide), Foxmail profile package (account directories; download zip or save to the vault for ingest) |
+| Import into Foxmail | On macOS, generate accounts under `Profiles/` and restart Foxmail; on Windows or macOS download the Foxmail package, save it to the vault and import via Ingest into Foxmail |
 | Batch archive | Paste a list of mailboxes with a shared password; per-line passwords, deduplication and per-line skip reasons; mailboxes run one at a time |
 | Mail browsing / search | Browse archived mail in an expandable original folder tree, preview bodies and attachments (images fit the pane width and can be clicked to zoom); real-time full-text search within the current mailbox plus conditional search across all archived mailboxes |
 | Vault collection | Pull a whole mailbox from IMAP into a Foxmail account directory; folder statistics first, then parallel download over `MAIL_WORKERS` (default 4) connections; per-account and per-folder progress; multi-job concurrency, per-job stop, resume after interruption, per-account or all-account resume and elapsed time |
@@ -238,7 +239,7 @@ flowchart TB
 1. Open Settings and confirm the default archive directory and vault directory (defaults to `<program>/backup`; another absolute path can be set); the Foxmail data directory is auto-detected when unset and can be entered manually.
 2. Open Preflight, enter the mailbox, password / app password and IMAP server (Tencent Exmail default `imap.exmail.qq.com:993`), then pick folders.
 3. Click "Archive selected folders", confirm mailbox, password and selection, then click "Start archive" and watch progress under Archive Tasks.
-4. Download the layered zip, Mac profile package or Windows package; or browse and search the archive directly in Mail Browse (check results for batch download with keyword highlights).
+4. Download the layered zip or Foxmail package (download zip or save directly to the vault for ingest); or browse, search, select results and save `.eml` files to a local folder in Mail Browse (with keyword highlights).
 5. For long-term account retention, use Vault Collect to build an account directory, or archive an existing account under Foxmail Accounts; restore it when needed or use Ingest into Foxmail.
 
 ### 3. CLI
@@ -311,10 +312,10 @@ All endpoints live under `/api`. Success responses are `{ "ok": true, "data": ..
 | --- | --- |
 | System | `GET /api/health` (includes `version` / `commit` / `build_date`), `GET /api/stats` (completed tasks, archived mail count, actual package size, latest archive time, running tasks), `GET /api/overview` (includes `accounts_dir_name` / `profiles_dir` / `storage_list`), `GET/PUT /api/settings` (`foxmail_root_auto` returns the auto-detected root when unset), `GET /api/events` (SSE) |
 | Preflight | `POST /api/probe` |
-| Archive tasks | `GET/POST /api/archive/tasks`, `POST /api/archive/tasks/batch`, `GET /api/archive/tasks/{id}`, `POST /api/archive/tasks/{id}/{pause\|resume\|cancel\|retry\|reveal\|delete}`, `GET /api/archive/tasks/{id}/{folders\|retries}`, `GET /api/archive/tasks/{id}/download?kind=zip\|foxmail\|windows`, `GET /api/archive/foxmail-package?ids=<id1,id2>` (batch Mac package download) |
+| Archive tasks | `GET/POST /api/archive/tasks`, `POST /api/archive/tasks/batch`, `GET /api/archive/tasks/{id}`, `POST /api/archive/tasks/{id}/{pause\|resume\|cancel\|retry\|reveal\|delete}`, `GET /api/archive/tasks/{id}/{folders\|retries}`, `GET /api/archive/tasks/{id}/download?kind=zip\|foxmail`, `GET /api/archive/foxmail-package?ids=<id1,id2>` (Foxmail package download), `POST /api/archive/foxmail-package/save` (save selected account directories directly into the vault) |
 | Archive roots | `GET/POST /api/archive/roots`, `POST /api/archive/roots/cleanup` (auto-scans zips into `<root>/catalog.db` after registration/cleanup) |
 | Import into Foxmail | `POST /api/archive/import-foxmail` (macOS only) |
-| Browse | `GET /api/browse/tasks`, `GET /api/browse/tasks/{id}/{folders\|mails\|mail\|raw}`, `GET /api/browse/tasks/{id}/attachment?folder=...&name=...&index=N`, `POST /api/browse/download` (zip selected search results by `task_id`/`folder`/`name`, up to 1000 messages per request) |
+| Browse | `GET /api/browse/tasks`, `GET /api/browse/tasks/{id}/{folders\|mails\|mail\|raw}`, `GET /api/browse/tasks/{id}/attachment?folder=...&name=...&index=N`, `POST /api/browse/download` (save selected search results by `task_id`/`folder`/`name`; with `dest_dir` writes `.eml` files directly into the folder, without it returns a zip, up to 1000 messages per request), `POST /api/browse/pick-folder` (opens the native folder picker) |
 | Search | `GET /api/search` (`q`, `subject`, `body`, `sender`, `recipient`, `attachment`, repeatable `mailbox`, `sent_from/to`, `received_from/to`, `page`, `size`; results include `snippet` for highlighting) |
 | Vault | `GET /api/vault/state`, `POST /api/vault/reveal`, `POST /api/vault/events/clear`, `POST /api/vault/accounts/{archive\|restore\|delete\|rename}`, `POST /api/vault/foxmail/{quit\|open}` |
 | Collect | `POST /api/vault/collect` (`emails`/`text`, `password`, `host`, `port`, `restart`; multiple batches may run concurrently), `POST /api/vault/collect/resume` (`id`, `emails`, `password`; continue selected mailboxes in the original job), `GET /api/vault/collect/status` (`running`, `job`, `recent`), `POST /api/vault/collect/cancel` (`id` stops a specific job; omitting `id` stops the latest running job), `POST /api/vault/collect/delete` (`id`, optional `emails`; delete a stopped/interrupted job or selected mailboxes and clean `.collect-<mailbox>.partial` dirs) |
@@ -369,9 +370,9 @@ When the server repeatedly fails on individual messages (damaged attachments, pe
 
 ### Can archives be imported into Foxmail / Outlook?
 
-- Both the layered zip and the Windows package keep `.eml` files per folder; create matching folders in Foxmail / Outlook and import them.
-- On macOS use Import into Foxmail or download the Mac profile package and copy directories into `Profiles/`.
-- On Windows use the Windows package, or Ingest into Foxmail.
+- The layered zip keeps `.eml` files per folder; create matching folders in Outlook / Foxmail and import them manually.
+- On macOS use Import into Foxmail, or download the Foxmail package and extract directories into `Profiles/`.
+- On Windows download the Foxmail package and save it to the vault (or extract it into the vault), then use Ingest into Foxmail.
 
 ### What is `mail_fts` in generated account directories?
 
