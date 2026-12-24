@@ -1134,6 +1134,10 @@ export default function TasksPage({
           />
           同时删除磁盘上的归档 zip（不可恢复）
         </label>
+        <p className="mt-2 text-xs leading-relaxed text-fg-muted">
+          不勾选时只删除任务记录、保留归档
+          zip；下次扫描归档根（打开邮件浏览、设置或重启服务）会重新登记该归档包，并从包内清单恢复文件夹、封数、体积与文件夹进度。
+        </p>
       </Confirm>
     </div>
   );

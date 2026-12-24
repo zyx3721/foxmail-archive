@@ -1,11 +1,15 @@
 package store
 
 import (
+	"archive/zip"
 	"crypto/sha1"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
+	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -102,6 +106,15 @@ func (s *Store) syncArchiveRoot(root string) (int, error) {
 		var existing string
 		err = s.db.QueryRow(`SELECT id FROM tasks WHERE zip_path=? LIMIT 1`, abs).Scan(&existing)
 		if err == nil {
+			if strings.HasPrefix(existing, "root_") {
+				var folderCount, mailCount int
+				var totalSize int64
+				_ = s.db.QueryRow(`SELECT COALESCE(folder_count,0), COALESCE(mail_count,0), COALESCE(total_size,0) FROM tasks WHERE id=?`, existing).
+					Scan(&folderCount, &mailCount, &totalSize)
+				if (folderCount == 0 && mailCount == 0) || totalSize != st.Size() {
+					s.hydrateRootTask(existing, abs, st.Size())
+				}
+			}
 			return nil
 		}
 		if err != sql.ErrNoRows {
@@ -114,8 +127,92 @@ func (s *Store) syncArchiveRoot(root string) (int, error) {
 		)
 		if err == nil {
 			added++
+			s.hydrateRootTask(id, abs, st.Size())
 		}
 		return nil
 	})
 	return added, walkErr
+}
+
+func structureFolderCount(zipPath string) int {
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return 0
+	}
+	defer zr.Close()
+	for _, f := range zr.File {
+		if !strings.EqualFold(path.Base(strings.ReplaceAll(f.Name, "\\", "/")), "归档结构.json") {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return 0
+		}
+		data, _ := io.ReadAll(io.LimitReader(rc, 2*1024*1024))
+		_ = rc.Close()
+		var payload struct {
+			Folders []struct {
+				Raw   string `json:"raw"`
+				Mails int    `json:"mails"`
+			} `json:"folders"`
+		}
+		if json.Unmarshal(data, &payload) == nil {
+			return len(payload.Folders)
+		}
+		return 0
+	}
+	return 0
+}
+
+// hydrateRootTask fills archive metadata for a synthetic root_<sha1> task from its zip manifest
+// so restored records show folder/message counts, sizes and per-folder progress like real tasks.
+func (s *Store) hydrateRootTask(taskID, zipPath string, zipSize int64) {
+	m, err := GetManifest(zipPath)
+	if err != nil || m == nil {
+		return
+	}
+	folderCount := len(m.Folders)
+	if n := structureFolderCount(zipPath); n > folderCount {
+		folderCount = n
+	}
+	type folderRow struct {
+		path  string
+		mails int
+		size  int64
+	}
+	rows := make([]folderRow, 0, len(m.Folders))
+	var downloadedSize int64
+	for _, f := range m.Folders {
+		var fsize int64
+		for _, mm := range f.Mails {
+			fsize += mm.Size
+		}
+		downloadedSize += fsize
+		rows = append(rows, folderRow{path: f.Path, mails: f.Count, size: fsize})
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(
+		`UPDATE tasks SET folder_count=?, mail_count=?, done_count=?, fail_count=0, total_size=?, done_size=?,
+		 est_size=0, error_msg='', current_folder='' WHERE id=?`,
+		folderCount, m.Total, m.Total, zipSize, downloadedSize, taskID,
+	); err != nil {
+		return
+	}
+	if _, err := tx.Exec(`DELETE FROM task_folders WHERE task_id=?`, taskID); err != nil {
+		return
+	}
+	for i, r := range rows {
+		if _, err := tx.Exec(
+			`INSERT OR REPLACE INTO task_folders(task_id, raw, display, mail_total, mail_done, size_total, size_done, seq)
+			 VALUES(?,?,?,?,?,?,?,?)`,
+			taskID, r.path, r.path, r.mails, r.mails, r.size, r.size, i+1,
+		); err != nil {
+			return
+		}
+	}
+	_ = tx.Commit()
 }
