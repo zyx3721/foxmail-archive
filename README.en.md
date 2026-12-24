@@ -264,7 +264,7 @@ All endpoints live under `/api`. Success responses are `{ "ok": true, "data": ..
 | Group | Paths |
 | --- | --- |
 | System | `GET /api/health`, `GET /api/stats`, `GET /api/overview`, `GET/PUT /api/settings`, `GET /api/events` (SSE) |
-| Preflight | `POST /api/probe` |
+| Preflight | `GET /api/probe/state`, `POST /api/probe` |
 | Archive tasks | `GET/POST /api/archive/tasks`, `POST /api/archive/tasks/batch`, `GET /api/archive/tasks/{id}`, `POST /api/archive/tasks/{id}/{pause\|resume\|cancel\|retry\|reveal\|delete}`, `GET /api/archive/tasks/{id}/{folders\|retries}`, `GET /api/archive/tasks/{id}/download?kind=zip\|foxmail`, `GET /api/archive/foxmail-package?ids=<id1,id2>`, `POST /api/archive/foxmail-package/save` |
 | Archive roots | `GET/POST /api/archive/roots`, `POST /api/archive/roots/cleanup` |
 | Import into Foxmail | `POST /api/archive/import-foxmail` (macOS only) |
@@ -285,6 +285,7 @@ See [docs/使用指南.md](docs/使用指南.md) for parameters and workflows.
 | `data/settings.json` | Archive directory and archive root settings |
 | `<archive-root>/catalog.db` | Scanned archive zip registry; external zips become `root_<sha1>` synthetic tasks |
 | `data/vault.json` | Vault directory, Foxmail root and up to 300 operation events |
+| `data/probe_state.json` | Latest preflight state, progress and result (no password) |
 | `data/collect_jobs.json` | Collect job state without passwords; unfinished jobs resume after restart |
 | Foxmail account directory | `messages.db`, `Mail/<a>/<b>/<id>.mail`, `config/key_value.db`, `.mail_archive.json` |
 | Windows `FMStorage.list` | Account registry, byte-level add/remove preserving line endings and encoding |

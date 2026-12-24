@@ -262,7 +262,7 @@ GO_BIN=/path/to/go1.20.14/bin/go VERSION=1.0.0 bash scripts/build-mac.sh
 | 分组 | 路径 |
 | --- | --- |
 | 系统 | `GET /api/health`、`GET /api/stats`、`GET /api/overview`、`GET/PUT /api/settings`、`GET /api/events`（SSE） |
-| 预检 | `POST /api/probe` |
+| 预检 | `GET /api/probe/state`、`POST /api/probe` |
 | 归档任务 | `GET/POST /api/archive/tasks`、`POST /api/archive/tasks/batch`、`GET /api/archive/tasks/{id}`、`POST /api/archive/tasks/{id}/{pause\|resume\|cancel\|retry\|reveal\|delete}`、`GET /api/archive/tasks/{id}/{folders\|retries}`、`GET /api/archive/tasks/{id}/download?kind=zip\|foxmail`、`GET /api/archive/foxmail-package?ids=<id1,id2>`、`POST /api/archive/foxmail-package/save` |
 | 归档根 | `GET/POST /api/archive/roots`、`POST /api/archive/roots/cleanup` |
 | 导入 Foxmail | `POST /api/archive/import-foxmail`（仅 macOS） |
@@ -283,6 +283,7 @@ GO_BIN=/path/to/go1.20.14/bin/go VERSION=1.0.0 bash scripts/build-mac.sh
 | `data/settings.json` | 归档目录与归档根配置 |
 | `<归档根>/catalog.db` | 归档根下 zip 扫描登记；外部 zip 生成 `root_<sha1>` 合成任务 |
 | `data/vault.json` | 备份库、Foxmail 目录与最多 300 条操作记录 |
+| `data/probe_state.json` | 最近一次预检状态、进度与结果（不含密码） |
 | `data/collect_jobs.json` | 采集任务状态（不含密码），重启后恢复未完成任务 |
 | Foxmail 账号目录 | `messages.db`、`Mail/<a>/<b>/<id>.mail`、`config/key_value.db`、`.mail_archive.json` |
 | Windows `FMStorage.list` | 账号登记表，按字节追加 / 摘除，保留原换行与编码 |
