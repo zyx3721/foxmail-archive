@@ -914,18 +914,22 @@ export default function TasksPage({
                               Foxmail 档案
                             </Button>
                           </Tooltip>
-                          {!isWin && (
-                            <Tooltip content="把该归档生成独立 Foxmail 账号并导入本机 Foxmail">
-                              <Button
-                                size="sm"
-                                variant="softSuccess"
-                                disabled={importMut.isPending}
-                                onClick={() => setImportTargets([t])}
-                              >
-                                导入 Foxmail
-                              </Button>
-                            </Tooltip>
-                          )}
+                          <Tooltip
+                            content={
+                              isWin
+                                ? '把该归档写入备份库，再通过「灌入 Foxmail」创建本地 IMAP 账号并自动收取'
+                                : '把该归档生成独立 Foxmail 账号并导入本机 Foxmail'
+                            }
+                          >
+                            <Button
+                              size="sm"
+                              variant="softSuccess"
+                              disabled={importMut.isPending}
+                              onClick={() => setImportTargets([t])}
+                            >
+                              导入 Foxmail
+                            </Button>
+                          </Tooltip>
                           <Button
                             size="sm"
                             variant="softAmber"
