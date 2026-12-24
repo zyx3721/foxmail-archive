@@ -408,13 +408,14 @@ export default function TasksPage({
                 <>
                   {' '}
                   · 预估 {fmtSize(estSize)}
-                  {estSeconds > 0 && <> · 约 {Math.max(1, Math.round(estSeconds / 60))} 分钟</>}
+                  {estSeconds > 0 && <> · 预计约 {fmtDuration(estSeconds)}</>}
                 </>
               )}
             </span>
             <Button
               size="sm"
-              variant="ghost"
+              variant="secondary"
+              className="bg-white/75 backdrop-blur-sm hover:bg-white dark:bg-slate-800/70 dark:hover:bg-slate-700/80"
               onClick={() => {
                 setSelectedFolders([]);
                 setEstSize(0);
