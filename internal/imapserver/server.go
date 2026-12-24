@@ -396,6 +396,7 @@ type Service struct {
 	conns     map[net.Conn]bool
 
 	lastSelectLog     map[string]time.Time
+	loginActive       map[string]int
 	accountExists     func(string) bool
 	lastIngest        any
 	accountViewsCache []accountView
@@ -409,7 +410,7 @@ func NewService(getBackupDir func() string) *Service {
 	return &Service{
 		getBackupDir: getBackupDir, password: defaultPass,
 		profiles: map[string]*Profile{}, conns: map[net.Conn]bool{},
-		lastSelectLog: map[string]time.Time{},
+		lastSelectLog: map[string]time.Time{}, loginActive: map[string]int{},
 	}
 }
 
@@ -460,7 +461,19 @@ func (s *Service) logSelect(profileName, folderName, label string, count int, cl
 	if label == "" {
 		label = folderName
 	}
-	s.log(fmt.Sprintf("选中 %s（%d 封）", label, count), client)
+	s.log(fmt.Sprintf("%s：选中 %s（%d 封）", profileName, label, count), client)
+}
+
+func (s *Service) releaseLogin(profileName string) {
+	s.mu.Lock()
+	if s.loginActive != nil {
+		if n := s.loginActive[profileName]; n <= 1 {
+			delete(s.loginActive, profileName)
+		} else {
+			s.loginActive[profileName] = n - 1
+		}
+	}
+	s.mu.Unlock()
 }
 
 func (s *Service) addStats(logins, fetched int, bytes int64, errs int) {
@@ -579,6 +592,7 @@ func (s *Service) Start(port int, password string) (int, error) {
 	s.accountViewsCache = nil
 	s.accountViewsAt = time.Time{}
 	s.lastSelectLog = map[string]time.Time{}
+	s.loginActive = map[string]int{}
 	s.mu.Unlock()
 	s.log(fmt.Sprintf("服务已启动，监听 127.0.0.1:%d，可用账号 %d 个", s.port, len(s.refresh(true))), "")
 	go s.acceptLoop(ln)
@@ -602,6 +616,7 @@ func (s *Service) Stop() error {
 	s.accountViewsCache = nil
 	s.accountViewsAt = time.Time{}
 	s.lastSelectLog = map[string]time.Time{}
+	s.loginActive = map[string]int{}
 	s.mu.Unlock()
 	for _, p := range profiles {
 		p.Close()
@@ -789,7 +804,15 @@ func (c *connState) writeln(s string) error {
 func (c *connState) flush() { _ = c.w.Flush() }
 
 func (s *Service) handleConn(conn net.Conn) {
+	peer := conn.RemoteAddr().String()
+	c := &connState{
+		svc: s, conn: conn, peer: peer,
+		r: bufio.NewReaderSize(conn, 64*1024), w: bufio.NewWriterSize(conn, 64*1024),
+	}
 	defer func() {
+		if c.profile != nil {
+			s.releaseLogin(c.profile.Name)
+		}
 		s.mu.Lock()
 		delete(s.conns, conn)
 		if s.clients > 0 {
@@ -798,11 +821,6 @@ func (s *Service) handleConn(conn net.Conn) {
 		s.mu.Unlock()
 		_ = conn.Close()
 	}()
-	peer := conn.RemoteAddr().String()
-	c := &connState{
-		svc: s, conn: conn, peer: peer,
-		r: bufio.NewReaderSize(conn, 64*1024), w: bufio.NewWriterSize(conn, 64*1024),
-	}
 	_ = c.write("* OK [CAPABILITY " + capabilityStr + "] foxmail-archive ready\r\n")
 	c.flush()
 	for !c.closed {
@@ -957,7 +975,7 @@ func (c *connState) doLogin(tag, user, pass string) {
 	c.svc.mu.Unlock()
 	if p == nil || pass != want {
 		c.svc.addStats(0, 0, 0, 1)
-		c.svc.log("登录失败："+user, c.peer)
+		c.svc.log(user+"：登录失败", c.peer)
 		_ = c.writeln(tag + " NO [AUTHENTICATIONFAILED] login failed")
 		return
 	}
@@ -965,8 +983,17 @@ func (c *connState) doLogin(tag, user, pass string) {
 	c.profile = p
 	c.mailbox = nil
 	c.msgs = nil
+	c.svc.mu.Lock()
+	if c.svc.loginActive == nil {
+		c.svc.loginActive = map[string]int{}
+	}
+	firstLogin := c.svc.loginActive[p.Name] == 0
+	c.svc.loginActive[p.Name]++
+	c.svc.mu.Unlock()
 	c.svc.addStats(1, 0, 0, 0)
-	c.svc.log("登录成功："+p.Name, c.peer)
+	if firstLogin {
+		c.svc.log(p.Name+"：登录成功", c.peer)
+	}
 	_ = c.writeln(tag + " OK [CAPABILITY " + capabilityStr + "] LOGIN completed")
 }
 

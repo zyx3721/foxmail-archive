@@ -304,6 +304,20 @@ func TestSelectLogDeduplicatesAcrossConnections(t *testing.T) {
 			t.Fatalf("%s logged %d times, want %d: %v", k, got[k], n, svc.LogLines(0))
 		}
 	}
+	loginLogs := 0
+	for _, line := range svc.LogLines(0) {
+		if strings.Contains(line, "multi@example.com：登录成功") {
+			loginLogs++
+		}
+	}
+	if loginLogs != 1 {
+		t.Fatalf("concurrent logins should log once, got %d: %v", loginLogs, svc.LogLines(0))
+	}
+	for _, line := range svc.LogLines(0) {
+		if strings.Contains(line, "选中 收件箱") && !strings.Contains(line, "multi@example.com：选中 收件箱（1 封）") {
+			t.Fatalf("select log format unexpected: %s", line)
+		}
+	}
 }
 
 func TestStateReportsExistsAndLastIngest(t *testing.T) {
