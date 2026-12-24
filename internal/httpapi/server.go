@@ -396,6 +396,15 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		ReceivedFrom: q.Get("received_from"), ReceivedTo: q.Get("received_to"),
 		Page: qInt(r, "page", 1), Size: qInt(r, "size", 50),
 	}
+	if q.Get("all") == "1" {
+		total, items, err := s.d.Search.SearchAllMinimal(params)
+		if err != nil {
+			s.failErr(w, 500, err)
+			return
+		}
+		s.ok(w, map[string]any{"total": total, "page": 1, "size": len(items), "items": items})
+		return
+	}
 	total, items, err := s.d.Search.Search(params)
 	if err != nil {
 		s.failErr(w, 500, err)

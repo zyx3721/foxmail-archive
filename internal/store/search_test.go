@@ -64,6 +64,13 @@ func TestSearchIndexAndManifest(t *testing.T) {
 	if total != 1 || !strings.Contains(items[0].Snippet, "登录提醒") {
 		t.Fatalf("body search snippet: total=%d items=%+v", total, items)
 	}
+	allTotal, minimal, err := idx.SearchAllMinimal(SearchParams{Q: "登录", Mailboxes: []string{"a@b.com"}})
+	if err != nil || allTotal != 1 || len(minimal) != 1 {
+		t.Fatalf("search all minimal: total=%d items=%+v err=%v", allTotal, minimal, err)
+	}
+	if minimal[0].TaskID != "t1" || minimal[0].Folder != "收件箱" || minimal[0].Name != "001_收件箱/00001_a.eml" {
+		t.Fatalf("minimal selection fields: %+v", minimal[0])
+	}
 	total, items, _ = idx.Search(SearchParams{Attachment: "report.pdf", Mailboxes: []string{"a@b.com"}})
 	if total != 1 || items[0].Folder != "其他文件夹/告警" {
 		t.Fatalf("attachment search: total=%d items=%+v", total, items)

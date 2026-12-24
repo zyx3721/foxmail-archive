@@ -288,24 +288,14 @@ export interface SearchItem {
   snippet?: string;
 }
 
-/** 按当前搜索条件拉取全部结果（分页聚合），供「全选」使用。 */
+/** 按当前搜索条件一次拉取全部结果（仅选择所需字段），供「全选」使用。 */
 export async function fetchAllSearchItems(
   params: Record<string, string | string[]>
 ): Promise<SearchItem[]> {
-  const all: SearchItem[] = [];
-  let page = 1;
-  let total = Number.POSITIVE_INFINITY;
-  while (all.length < total) {
-    const res = await api<{ total: number; items: SearchItem[] }>(
-      '/search' + qs({ ...params, page, size: 200 } as Record<string, string | number | string[]>)
-    );
-    total = Number(res.total) || 0;
-    const pageItems = res.items || [];
-    all.push(...pageItems);
-    if (pageItems.length === 0) break;
-    page += 1;
-  }
-  return all;
+  const res = await api<{ total: number; items: SearchItem[] }>(
+    '/search' + qs({ ...params, all: 1 } as Record<string, string | number | string[]>)
+  );
+  return res.items || [];
 }
 
 export interface BrowseMail {

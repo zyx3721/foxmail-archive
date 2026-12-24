@@ -325,22 +325,14 @@ func likeValue(v string) string {
 	return "%" + v + "%"
 }
 
-// Search runs the same LIKE-based query semantics as the legacy tool (reliable for Chinese terms).
-func (s *SearchIndex) Search(p SearchParams) (int, []SearchItem, error) {
-	if p.Page < 1 {
-		p.Page = 1
-	}
-	if p.Size < 1 {
-		p.Size = 50
-	}
-	if p.Size > 200 {
-		p.Size = 200
-	}
-	if strings.TrimSpace(p.Q) == "" && strings.TrimSpace(p.Subject) == "" && strings.TrimSpace(p.Body) == "" &&
-		strings.TrimSpace(p.Sender) == "" && strings.TrimSpace(p.Recipient) == "" && strings.TrimSpace(p.Attachment) == "" &&
-		p.SentFrom == "" && p.SentTo == "" && p.ReceivedFrom == "" && p.ReceivedTo == "" {
-		return 0, []SearchItem{}, nil
-	}
+func hasSearchCriteria(p SearchParams) bool {
+	return strings.TrimSpace(p.Q) != "" || strings.TrimSpace(p.Subject) != "" || strings.TrimSpace(p.Body) != "" ||
+		strings.TrimSpace(p.Sender) != "" || strings.TrimSpace(p.Recipient) != "" || strings.TrimSpace(p.Attachment) != "" ||
+		strings.TrimSpace(p.SentFrom) != "" || strings.TrimSpace(p.SentTo) != "" ||
+		strings.TrimSpace(p.ReceivedFrom) != "" || strings.TrimSpace(p.ReceivedTo) != ""
+}
+
+func buildSearchWhere(p SearchParams) (string, []any) {
 	where := "1=1"
 	var args []any
 	addLike := func(col, val string) {
@@ -389,6 +381,52 @@ func (s *SearchIndex) Search(p SearchParams) (int, []SearchItem, error) {
 			args = append(args, normalizeSearchTime(v, true))
 		}
 	}
+	return where, args
+}
+
+// SearchAllMinimal returns every matching row with only selection fields (id/task/folder/name).
+// Used by search-result select-all so the browser needs one lightweight request.
+func (s *SearchIndex) SearchAllMinimal(p SearchParams) (int, []SearchItem, error) {
+	if !hasSearchCriteria(p) {
+		return 0, []SearchItem{}, nil
+	}
+	where, args := buildSearchWhere(p)
+	join := "mail_search_fts f JOIN mail_search s ON s.id=f.rowid"
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	query := `SELECT s.id, s.task_id, s.folder, s.name FROM ` + join + ` WHERE ` + where +
+		` ORDER BY COALESCE(s.received_date,s.sent_date,s.date) DESC, s.id DESC`
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer rows.Close()
+	items := []SearchItem{}
+	for rows.Next() {
+		var it SearchItem
+		if err := rows.Scan(&it.ID, &it.TaskID, &it.Folder, &it.Name); err != nil {
+			return 0, nil, err
+		}
+		items = append(items, it)
+	}
+	return len(items), items, rows.Err()
+}
+
+// Search runs the same LIKE-based query semantics as the legacy tool (reliable for Chinese terms).
+func (s *SearchIndex) Search(p SearchParams) (int, []SearchItem, error) {
+	if p.Page < 1 {
+		p.Page = 1
+	}
+	if p.Size < 1 {
+		p.Size = 50
+	}
+	if p.Size > 200 {
+		p.Size = 200
+	}
+	if !hasSearchCriteria(p) {
+		return 0, []SearchItem{}, nil
+	}
+	where, args := buildSearchWhere(p)
 	join := "mail_search_fts f JOIN mail_search s ON s.id=f.rowid"
 	s.mu.Lock()
 	defer s.mu.Unlock()
