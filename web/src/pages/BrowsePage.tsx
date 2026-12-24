@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { api, BrowseMail, fmtSize, qs, SearchItem, Task } from '../api';
+import { api, BrowseMail, fetchAllSearchItems, fmtSize, qs, SearchItem, Task } from '../api';
 
 const SEARCH_HIGHLIGHT_KEYS = ['q', 'subject', 'body', 'sender', 'recipient', 'attachment'];
 
@@ -472,6 +472,10 @@ export default function BrowsePage() {
                   </div>
                   <SearchResultList
                     items={mailboxSearchQ.data?.items || []}
+                    total={mailboxSearchQ.data?.total || 0}
+                    fetchAll={() =>
+                      fetchAllSearchItems({ q: mailboxTerm, mailbox: selectedTask?.mailbox || '' })
+                    }
                     resetKey={`mailbox:${taskId}:${mailboxTerm}`}
                     terms={[mailboxTerm]}
                     variant="mailbox"
@@ -560,6 +564,8 @@ export default function BrowsePage() {
             <div className="overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700">
               <SearchResultList
                 items={searchQ.data?.items || []}
+                total={searchQ.data?.total || 0}
+                fetchAll={() => fetchAllSearchItems(applied.params)}
                 resetKey={`global:${searchSeq}`}
                 terms={termsFromParams(applied.params)}
                 variant="global"

@@ -188,12 +188,8 @@ func TestBrowseDownloadHasNoItemLimit(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	dest := filepath.Join(dir, "downloads")
-	if err := os.MkdirAll(dest, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	h := New(Deps{Cfg: &config.Config{Host: "127.0.0.1"}, Store: st})
-	payload, _ := json.Marshal(map[string]any{"dest_dir": dest, "items": items})
+	payload, _ := json.Marshal(map[string]any{"items": items})
 	req := httptest.NewRequest(http.MethodPost, "/api/browse/download", bytes.NewReader(payload))
 	req.Host = "127.0.0.1:8765"
 	req.Header.Set("Content-Type", "application/json")
@@ -203,21 +199,12 @@ func TestBrowseDownloadHasNoItemLimit(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
 	}
-	var resp struct {
-		OK   bool `json:"ok"`
-		Data struct {
-			Saved int `json:"saved"`
-		} `json:"data"`
+	zr, err := zip.NewReader(bytes.NewReader(rec.Body.Bytes()), int64(rec.Body.Len()))
+	if err != nil {
+		t.Fatalf("open response zip: %v", err)
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("decode response: %v body=%s", err, rec.Body.String())
-	}
-	if !resp.OK || resp.Data.Saved != count {
-		t.Fatalf("unexpected response: %+v", resp)
-	}
-	files, _ := os.ReadDir(dest)
-	if len(files) != count {
-		t.Fatalf("saved files = %d, want %d", len(files), count)
+	if len(zr.File) != count {
+		t.Fatalf("zip entries = %d, want %d", len(zr.File), count)
 	}
 }
 

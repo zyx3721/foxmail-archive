@@ -70,7 +70,8 @@
 - 左侧为归档任务的文件夹树，右侧按文件夹分页列出邮件。
 - 点击邮件即可查看正文（HTML 在沙箱 iframe 中渲染）、附件列表与原始 `.eml` 下载。
 - 切换「搜索全部归档」后可按邮箱、全文关键词、主题、发件人、收件人、附件名与收发日期范围检索。
-- 搜索结果支持逐封勾选、全选本页（跨页保留选择），点击「下载所选」后弹出本机文件夹选择框，把所选 `.eml` 直接保存到目标文件夹。
+- 搜索结果支持逐封勾选与「全选」（选中当前搜索条件下的全部结果，跨页保留选择）。
+- 点击「下载所选」后，Chrome / Edge 通过浏览器 File System Access API 直接弹出系统文件夹选择框并把所选 `.eml` 写入该文件夹；其他浏览器回退到本机文件夹选择框（重名自动追加序号，不覆盖已有文件）。
 - 命中的关键词与正文摘要会高亮显示。
 
 | 邮件浏览 · 文件夹树 | 邮件浏览 · 搜索全部归档 |
@@ -315,7 +316,7 @@ GO_BIN=/path/to/go1.20.14/bin/go VERSION=1.0.0 bash scripts/build-mac.sh
 | 归档任务 | `GET/POST /api/archive/tasks`、`POST /api/archive/tasks/batch`、`GET /api/archive/tasks/{id}`、`POST /api/archive/tasks/{id}/{pause\|resume\|cancel\|retry\|reveal\|delete}`、`GET /api/archive/tasks/{id}/{folders\|retries}`、`GET /api/archive/tasks/{id}/download?kind=zip\|foxmail`、`GET /api/archive/foxmail-package?ids=<id1,id2>`（下载 Foxmail 档案包）、`POST /api/archive/foxmail-package/save`（把所选账号目录直接保存到备份库） |
 | 归档根 | `GET/POST /api/archive/roots`、`POST /api/archive/roots/cleanup`（登记/清理后自动扫描 zip 并写入 `<归档根>/catalog.db`） |
 | 导入 Foxmail | `POST /api/archive/import-foxmail`（仅 macOS 生效） |
-| 浏览 | `GET /api/browse/tasks`、`GET /api/browse/tasks/{id}/{folders\|mails\|mail\|raw}`、`GET /api/browse/tasks/{id}/attachment?folder=...&name=...&index=N`、`POST /api/browse/download`（按所选搜索结果 `task_id`/`folder`/`name` 保存；传 `dest_dir` 时直接写入 `.eml` 到目标文件夹，不传时返回 zip）、`POST /api/browse/pick-folder`（Windows 弹出资源管理器风格现代文件夹选择窗口，macOS / Linux 弹出系统文件夹选择框） |
+| 浏览 | `GET /api/browse/tasks`、`GET /api/browse/tasks/{id}/{folders\|mails\|mail\|raw}`、`GET /api/browse/tasks/{id}/attachment?folder=...&name=...&index=N`、`POST /api/browse/download`（按所选搜索结果 `task_id`/`folder`/`name` 保存；传 `dest_dir` 时直接写入 `.eml` 到目标文件夹，不传时返回 zip）、`POST /api/browse/pick-folder`（不支持 File System Access API 的浏览器回退用本机文件夹选择框） |
 | 检索 | `GET /api/search`（`q`、`subject`、`body`、`sender`、`recipient`、`attachment`、`mailbox` 可重复、`sent_from/to`、`received_from/to`、`page`、`size`；结果含 `snippet` 正文摘要供高亮） |
 | 备份库 | `GET /api/vault/state`、`POST /api/vault/reveal`、`POST /api/vault/events/clear`、`POST /api/vault/accounts/{archive\|restore\|delete\|rename}`、`POST /api/vault/foxmail/{quit\|open}` |
 | 采集 | `POST /api/vault/collect`（`emails`/`text`、`password`、`host`、`port`、`restart`，可并发提交多批）、`POST /api/vault/collect/resume`（`id`、`emails`、`password`，在原任务内继续指定邮箱）、`GET /api/vault/collect/status`（`running`、`job`、`recent`）、`POST /api/vault/collect/cancel`（`id` 停止指定任务；省略 `id` 停止最新运行中任务）、`POST /api/vault/collect/delete`（`id`，可选 `emails`；删除停止/中断任务或指定邮箱并清理 `.collect-<邮箱>.partial`） |

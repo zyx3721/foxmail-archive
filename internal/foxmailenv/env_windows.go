@@ -474,6 +474,12 @@ using System.Runtime.InteropServices;
 
 public static class ModernFolderPicker
 {
+    [DllImport("kernel32.dll")]
+    private static extern ushort GetUserDefaultUILanguage();
+
+    [DllImport("kernel32.dll")]
+    private static extern ushort SetThreadUILanguage(ushort langId);
+
     [ComImport, Guid("DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7")]
     private class FileOpenDialog
     {
@@ -528,6 +534,10 @@ public static class ModernFolderPicker
         const uint FOS_PATHMUSTEXIST = 0x800;
         const uint SIGDN_FILESYSPATH = 0x80058000;
         const int ERROR_CANCELLED = unchecked((int)0x800704C7);
+
+        // PowerShell's thread UI language can default to en-US; align it with the user's UI language.
+        ushort uiLang = GetUserDefaultUILanguage();
+        if (uiLang != 0) SetThreadUILanguage(uiLang);
 
         IFileOpenDialog dialog = (IFileOpenDialog)new FileOpenDialog();
         try
