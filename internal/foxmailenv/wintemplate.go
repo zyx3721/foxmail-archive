@@ -192,33 +192,9 @@ func buildWinTemplateFiles(accountName string, port int) (loginEmail string, cfg
 	if err != nil {
 		return "", nil, nil, nil, err
 	}
-	rewritten, rewriteErr := rewriteWindowsRec0Email(rec, accountName)
-	if rewriteErr == nil {
-		rec = rewritten
-		loginEmail = accountName
-	} else if errors.Is(rewriteErr, ErrWindowsEmailTooLong) {
-		// Very long addresses cannot fit the fixed 2 KB RECF config blocks; keep the
-		// deterministic internal alias while Storage directory and FMStorage.list still
-		// use the original email address.
-		loginEmail = WindowsImapLoginEmail(accountName)
-		aliasLocal := strings.TrimSuffix(loginEmail, "@"+winTemplateDomain)
-		if len(loginEmail) != len(winTemplateEmail) || len(aliasLocal) != len(winTemplateLocal) {
-			return "", nil, nil, nil, errors.New("账号别名长度异常")
-		}
-		rec, err = replaceFixedLen(rec, []byte(winTemplateEmail), []byte(loginEmail), 6)
-		if err != nil {
-			return "", nil, nil, nil, err
-		}
-		rec, err = replaceFixedLen(rec, utf16LEASCII(winTemplateEmail), utf16LEASCII(loginEmail), 2)
-		if err != nil {
-			return "", nil, nil, nil, err
-		}
-		rec, err = replaceFixedLen(rec, utf16LEASCII(winTemplateLocal), utf16LEASCII(aliasLocal), 4)
-		if err != nil {
-			return "", nil, nil, nil, err
-		}
-	} else {
-		return "", nil, nil, nil, rewriteErr
+	loginEmail, rec, err = resolveWindowsRec0Identity(rec, accountName)
+	if err != nil {
+		return "", nil, nil, nil, err
 	}
 	if err := patchWinTemplatePort(rec, port); err != nil {
 		return "", nil, nil, nil, err
@@ -356,21 +332,14 @@ func syncWindowsGeneratedAccountDir(dir, accountName string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("读取 Foxmail 账号配置失败：%w", err)
 	}
-	loginEmail := accountEmailFromRec0(rec)
-	rewritten, rewriteErr := rewriteWindowsRec0Email(rec, accountName)
-	if rewriteErr == nil {
-		if !bytes.Equal(rec, rewritten) {
-			if err := os.WriteFile(recPath, rewritten, 0o644); err != nil {
-				return "", fmt.Errorf("更新 Foxmail 账号邮箱字段失败：%w", err)
-			}
-		}
-		loginEmail = accountName
-	} else if errors.Is(rewriteErr, ErrWindowsEmailTooLong) {
-		if loginEmail == "" {
-			loginEmail = WindowsImapLoginEmail(accountName)
-		}
-	} else {
+	loginEmail, rewritten, rewriteErr := resolveWindowsRec0Identity(rec, accountName)
+	if rewriteErr != nil {
 		return "", fmt.Errorf("更新 Foxmail 账号邮箱字段失败：%w", rewriteErr)
+	}
+	if !bytes.Equal(rec, rewritten) {
+		if err := os.WriteFile(recPath, rewritten, 0o644); err != nil {
+			return "", fmt.Errorf("更新 Foxmail 账号邮箱字段失败：%w", err)
+		}
 	}
 	if err := writeWindowsGeneratedMarker(dir, accountName); err != nil {
 		return "", err
@@ -409,7 +378,7 @@ func RenameWindowsAccountProfile(dir, accountName string) error {
 		if err != nil {
 			return fmt.Errorf("读取 Foxmail 账号配置失败：%w", err)
 		}
-		rewritten, err := rewriteWindowsRec0Email(rec, accountName)
+		_, rewritten, err := resolveWindowsRec0Identity(rec, accountName)
 		if err != nil {
 			return fmt.Errorf("更新 Foxmail 账号邮箱字段失败：%w", err)
 		}

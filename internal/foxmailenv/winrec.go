@@ -24,6 +24,20 @@ var (
 	ErrWindowsEmailTooLong = errors.New("邮箱地址过长，无法写入 Foxmail 账号模板配置块")
 )
 
+const (
+	// Foxmail ignores initial generated Account.rec0 blocks larger than the embedded template
+	// and leaves the account disabled, so generated blocks must stay within this data length.
+	winRecInitialMaxDlen = 1982
+)
+
+// winRecDropOrder lists optional default-off records that real Foxmail accounts commonly omit.
+// They are dropped only as needed to make room for longer mailbox identities.
+var winRecDropOrder = []string{
+	"AutoBCCEmail", "AutoCCEmail", "AutoBCC", "AutoCC",
+	"RequestReceipt", "stationery", "ESMTPAccountKey", "SmtpPassword",
+	"SyncDeleteClientMails", "SignCertHash", "Seperator", "HasBoxMapping",
+}
+
 func recStringValue(s string) []byte {
 	out := make([]byte, 4+len(s))
 	binary.LittleEndian.PutUint32(out[:4], uint32(len(s)))
@@ -59,9 +73,30 @@ func localPartOfEmail(email string) string {
 	return email
 }
 
+// winRecIdentity holds identity fields written into one Foxmail config block.
+type winRecIdentity struct {
+	Account    string
+	Email      string
+	ReplyEmail string
+	SenderName string
+	ReplySig   string
+	Signature  string
+}
+
+func identityForAccount(accountName, signature string) winRecIdentity {
+	return winRecIdentity{
+		Account: accountName, Email: accountName, ReplyEmail: accountName,
+		SenderName: accountName, ReplySig: signature, Signature: signature,
+	}
+}
+
 // rewriteWindowsRecConfigBlock rewrites the identity fields in one Foxmail config block.
 // The block stays at its original offset and must fit within winRecConfigBlockSpan bytes.
 func rewriteWindowsRecConfigBlock(rec []byte, start int, accountName string) ([]byte, error) {
+	return rewriteWindowsRecConfigBlockWith(rec, start, identityForAccount(accountName, localPartOfEmail(accountName)), nil)
+}
+
+func rewriteWindowsRecConfigBlockWith(rec []byte, start int, id winRecIdentity, drop map[string]bool) ([]byte, error) {
 	if start < 0 || start+winRecHeaderLen > len(rec) {
 		return nil, fmt.Errorf("Foxmail 配置块偏移异常：%d", start)
 	}
@@ -84,7 +119,6 @@ func rewriteWindowsRecConfigBlock(rec []byte, start int, accountName string) ([]
 	pos := start + winRecHeaderLen
 	records := make([][]byte, 0, count)
 	seen := map[string]int{}
-	local := localPartOfEmail(accountName)
 
 	for i := 0; i < count; i++ {
 		if pos+winRecRecordHeaderLen > recordsEnd {
@@ -98,24 +132,40 @@ func rewriteWindowsRecConfigBlock(rec []byte, start int, accountName string) ([]
 		key := string(rec[pos+8 : pos+8+klen])
 		typ := binary.LittleEndian.Uint32(rec[pos+8+klen : pos+12+klen])
 		raw := rec[pos : pos+size]
+		if drop[key] {
+			pos += size
+			continue
+		}
 		switch key {
 		case "Account", "Email", "ReplyEmail":
 			if typ != winRecStringType {
 				return nil, fmt.Errorf("Foxmail 字段类型异常：%s", key)
 			}
-			raw = buildRecRecord(key, typ, recStringValue(accountName))
+			val := id.Email
+			if key == "Account" {
+				val = id.Account
+			} else if key == "ReplyEmail" {
+				val = id.ReplyEmail
+			}
+			raw = buildRecRecord(key, typ, recStringValue(val))
 			seen[key]++
 		case "SenderName":
 			if typ != winRecUTF16StringType {
 				return nil, fmt.Errorf("Foxmail 字段类型异常：%s", key)
 			}
-			raw = buildRecRecord(key, typ, recUTF16Value(accountName))
+			raw = buildRecRecord(key, typ, recUTF16Value(id.SenderName))
 			seen[key]++
-		case "ReplySignature", "Signature":
+		case "ReplySignature":
 			if typ != winRecUTF16StringType {
 				return nil, fmt.Errorf("Foxmail 字段类型异常：%s", key)
 			}
-			raw = buildRecRecord(key, typ, recUTF16Value(local))
+			raw = buildRecRecord(key, typ, recUTF16Value(id.ReplySig))
+			seen[key]++
+		case "Signature":
+			if typ != winRecUTF16StringType {
+				return nil, fmt.Errorf("Foxmail 字段类型异常：%s", key)
+			}
+			raw = buildRecRecord(key, typ, recUTF16Value(id.Signature))
 			seen[key]++
 		}
 		records = append(records, raw)
@@ -133,11 +183,14 @@ func rewriteWindowsRecConfigBlock(rec []byte, start int, accountName string) ([]
 	for _, r := range records {
 		newDlen += len(r)
 	}
-	if winRecHeaderLen+newDlen > winRecConfigBlockSpan {
+	if winRecHeaderLen+newDlen > winRecConfigBlockSpan || newDlen > winRecInitialMaxDlen {
 		return nil, ErrWindowsEmailTooLong
 	}
 	out := make([]byte, winRecConfigBlockSpan)
 	copy(out[:winRecHeaderLen], rec[start:start+winRecHeaderLen])
+	// The block header stores the data length twice (offset 3 and offset 12);
+	// Foxmail rejects the account when these copies disagree after length changes.
+	binary.LittleEndian.PutUint32(out[3:7], uint32(newDlen))
 	binary.LittleEndian.PutUint32(out[12:16], uint32(newDlen))
 	off := winRecHeaderLen
 	for _, r := range records {
@@ -152,18 +205,82 @@ func rewriteWindowsRecConfigBlock(rec []byte, start int, accountName string) ([]
 // the original mailbox address and local-part signature. It returns ErrWindowsEmailTooLong
 // when the address cannot fit the fixed 2 KB block regions.
 func rewriteWindowsRec0Email(rec []byte, accountName string) ([]byte, error) {
+	return rewriteWindowsRec0Identity(rec, identityForAccount(accountName, localPartOfEmail(accountName)), 0)
+}
+
+func dropKeySet(count int) map[string]bool {
+	if count <= 0 {
+		return nil
+	}
+	if count > len(winRecDropOrder) {
+		count = len(winRecDropOrder)
+	}
+	drop := make(map[string]bool, count)
+	for i := 0; i < count; i++ {
+		drop[winRecDropOrder[i]] = true
+	}
+	return drop
+}
+
+func rewriteWindowsRec0Identity(rec []byte, id winRecIdentity, dropCount int) ([]byte, error) {
 	if len(rec) < winTemplateRec0Size {
 		return nil, fmt.Errorf("Account.rec0 大小异常：%d", len(rec))
 	}
+	drop := dropKeySet(dropCount)
 	out := append([]byte(nil), rec...)
 	for _, start := range winRecConfigBlocks {
-		block, err := rewriteWindowsRecConfigBlock(rec, start, accountName)
+		block, err := rewriteWindowsRecConfigBlockWith(rec, start, id, drop)
 		if err != nil {
 			return nil, err
 		}
 		copy(out[start:start+winRecConfigBlockSpan], block)
 	}
 	return out, nil
+}
+
+// resolveWindowsRec0Identity keeps the original mailbox identity in as many fields as possible.
+// It first drops optional default-off records to fit the initial 1982-byte config ceiling;
+// only extremely long addresses fall back to an internal alias for IMAP login while
+// Email/ReplyEmail/SenderName still display the original address when space allows.
+func resolveWindowsRec0Identity(rec []byte, accountName string) (loginEmail string, rewritten []byte, err error) {
+	var lastErr error
+	local := localPartOfEmail(accountName)
+	for drop := 0; drop <= len(winRecDropOrder); drop++ {
+		out, e := rewriteWindowsRec0Identity(rec, identityForAccount(accountName, local), drop)
+		if e == nil {
+			return accountName, out, nil
+		}
+		if !errors.Is(e, ErrWindowsEmailTooLong) {
+			return "", nil, e
+		}
+		lastErr = e
+	}
+	alias := WindowsImapLoginEmail(accountName)
+	aliasLocal := strings.TrimSuffix(alias, "@"+winTemplateDomain)
+	if len(alias) != len(winTemplateEmail) || len(aliasLocal) != len(winTemplateLocal) {
+		return "", nil, errors.New("账号别名长度异常")
+	}
+	candidates := []winRecIdentity{
+		{Account: alias, Email: accountName, ReplyEmail: accountName, SenderName: accountName},
+		{Account: alias, Email: accountName, ReplyEmail: alias, SenderName: accountName},
+		{Account: alias, Email: alias, ReplyEmail: alias, SenderName: accountName},
+		{Account: alias, Email: accountName, ReplyEmail: alias, SenderName: alias},
+		{Account: alias, Email: alias, ReplyEmail: alias, SenderName: alias},
+	}
+	for _, id := range candidates {
+		id.ReplySig, id.Signature = aliasLocal, aliasLocal
+		for drop := 0; drop <= len(winRecDropOrder); drop++ {
+			out, e := rewriteWindowsRec0Identity(rec, id, drop)
+			if e == nil {
+				return alias, out, nil
+			}
+			if !errors.Is(e, ErrWindowsEmailTooLong) {
+				return "", nil, e
+			}
+			lastErr = e
+		}
+	}
+	return "", nil, lastErr
 }
 
 func accountEmailFromRec0(rec []byte) string {

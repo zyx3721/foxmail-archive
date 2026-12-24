@@ -26,6 +26,26 @@ func TestWindowsImapLoginEmail(t *testing.T) {
 	}
 }
 
+func checkConfigBlockLengths(t *testing.T, rec []byte, minDlen int) {
+	t.Helper()
+	for _, start := range winRecConfigBlocks {
+		if start+winRecHeaderLen > len(rec) {
+			t.Fatalf("config block %d truncated", start)
+		}
+		first := int(binary.LittleEndian.Uint32(rec[start+3 : start+7]))
+		second := int(binary.LittleEndian.Uint32(rec[start+12 : start+16]))
+		if first != second {
+			t.Fatalf("config block %d length copies disagree: offset3=%d offset12=%d", start, first, second)
+		}
+		if first > winRecInitialMaxDlen {
+			t.Fatalf("config block %d dlen=%d exceeds initial ceiling %d", start, first, winRecInitialMaxDlen)
+		}
+		if minDlen > 0 && first < minDlen {
+			t.Fatalf("config block %d dlen=%d, want >= %d", start, first, minDlen)
+		}
+	}
+}
+
 func checkIncomingPorts(t *testing.T, rec []byte, want int) int {
 	t.Helper()
 	prefix := append([]byte{12, 0, 0, 0}, []byte("IncomingPort")...)
@@ -86,6 +106,7 @@ func TestWinTemplateSanitizedAndBuild(t *testing.T) {
 	if got := accountEmailFromRec0(built); got != login {
 		t.Fatalf("Account.rec0 Account field = %q, want %q", got, login)
 	}
+	checkConfigBlockLengths(t, built, 1982)
 	// A 21-character address exercises variable-length RECF block rebuilding.
 	longerLogin, _, _, longerRec, err := buildWinTemplateFiles("hongzelong@sunline.cn", 143)
 	if err != nil {
@@ -94,11 +115,26 @@ func TestWinTemplateSanitizedAndBuild(t *testing.T) {
 	if longerLogin != "hongzelong@sunline.cn" || accountEmailFromRec0(longerRec) != longerLogin {
 		t.Fatalf("longer email was not written: login=%q field=%q", longerLogin, accountEmailFromRec0(longerRec))
 	}
+	checkConfigBlockLengths(t, longerRec, 0)
 	if got := bytes.Count(longerRec, []byte("hongzelong@sunline.cn")); got != 6 {
 		t.Fatalf("longer email appears %d times in ASCII records, want 6", got)
 	}
-	// Addresses too large for the fixed 2 KB template blocks fall back to an internal alias.
-	tooLong := "verylonglocalpart1234567890@sunline.cn"
+	// A 30-character address should still keep the original identity by shrinking signatures.
+	longLogin := "changning.NingChang@sunline.cn"
+	gotLongLogin, _, _, longRec, err := buildWinTemplateFiles(longLogin, 143)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotLongLogin != longLogin || accountEmailFromRec0(longRec) != longLogin {
+		t.Fatalf("long email should keep original identity: login=%q", gotLongLogin)
+	}
+	if bytes.Contains(longRec, []byte("@local.test")) {
+		t.Fatal("long email within capacity should not use local.test alias")
+	}
+	checkConfigBlockLengths(t, longRec, 0)
+	// Addresses too large for the fixed 2 KB template blocks fall back to an internal alias,
+	// while Email/ReplyEmail/SenderName still display the original address when possible.
+	tooLong := strings.Repeat("a", 46) + "@sunline.cn"
 	fallbackLogin, fallbackCfg, _, fallbackRec, err := buildWinTemplateFiles(tooLong, 143)
 	if err != nil {
 		t.Fatal(err)
@@ -106,12 +142,19 @@ func TestWinTemplateSanitizedAndBuild(t *testing.T) {
 	if fallbackLogin != WindowsImapLoginEmail(tooLong) {
 		t.Fatalf("oversized account should fall back to alias, got %q", fallbackLogin)
 	}
+	if accountEmailFromRec0(fallbackRec) != fallbackLogin {
+		t.Fatal("oversized account fallback record should contain internal alias login")
+	}
+	if got := bytes.Count(fallbackRec, []byte(tooLong)); got != 4 {
+		t.Fatalf("oversized display email appears %d times in ASCII records, want 4", got)
+	}
+	if got := bytes.Count(fallbackRec, utf16LEASCII(tooLong)); got != 2 {
+		t.Fatalf("oversized sender name appears %d times in UTF-16 records, want 2", got)
+	}
 	if !bytes.Contains(fallbackCfg, utf16LEASCII(tooLong)) {
 		t.Fatal("oversized account display name should still use original email")
 	}
-	if !bytes.Contains(fallbackRec, []byte(fallbackLogin)) {
-		t.Fatal("oversized account fallback record should contain internal alias")
-	}
+	checkConfigBlockLengths(t, fallbackRec, 0)
 	if bytes.Contains(cfg, utf16LEASCII(winTemplateLocal)) {
 		t.Fatal("placeholder remains in generated Account.cfg")
 	}
@@ -198,10 +241,21 @@ func TestCreateWindowsImapAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if third.Dir != filepath.Join(root, "Storage", longName) || !strings.Contains(third.LoginEmail, "@local.test") {
-		t.Fatalf("oversized account should keep original dir and alias login: %+v", third)
+	if third.Dir != filepath.Join(root, "Storage", longName) || third.LoginEmail != longName {
+		t.Fatalf("long account should keep original dir and login: %+v", third)
 	}
 	if !ListRegistered(root)[strings.ToLower(longName)] {
+		t.Fatal("long account should register under original email")
+	}
+	longerName := strings.Repeat("a", 46) + "@sunline.cn"
+	fourth, err := CreateWindowsImapAccount(root, longerName, 143)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fourth.Dir != filepath.Join(root, "Storage", longerName) || !strings.Contains(fourth.LoginEmail, "@local.test") {
+		t.Fatalf("oversized account should keep original dir and alias login: %+v", fourth)
+	}
+	if !ListRegistered(root)[strings.ToLower(longerName)] {
 		t.Fatal("oversized account should register under original email")
 	}
 }
