@@ -929,44 +929,62 @@ export default function TasksPage({
           <Empty text="暂无继续/重试明细（旧版本手动继续未写入记录，可能继续后直接完成）" />
         ) : (
           <div className="max-h-[60vh] overflow-auto rounded-lg border border-slate-200 dark:border-slate-700">
-            <table className="w-full text-left text-xs">
+            <table className="w-full min-w-[680px] table-fixed text-center text-xs">
+              <colgroup>
+                <col className="w-[96px]" />
+                <col className="w-[64px]" />
+                <col className="w-[200px]" />
+                <col className="w-[72px]" />
+                <col className="w-[80px]" />
+                <col />
+              </colgroup>
               <thead className="bg-slate-50 text-fg-muted dark:bg-slate-800/70">
                 <tr>
-                  <th className="whitespace-nowrap px-2.5 py-2 font-medium">时间</th>
-                  <th className="px-2.5 py-2 font-medium">类型</th>
-                  <th className="px-2.5 py-2 font-medium">对象</th>
-                  <th className="whitespace-nowrap px-2.5 py-2 text-right font-medium">第几次</th>
-                  <th className="px-2.5 py-2 font-medium">原因 / 结果</th>
+                  <th className="whitespace-nowrap px-2.5 py-2 text-center font-medium">时间</th>
+                  <th className="whitespace-nowrap px-2.5 py-2 text-center font-medium">类型</th>
+                  <th className="whitespace-nowrap px-2.5 py-2 text-center font-medium">对象</th>
+                  <th className="whitespace-nowrap px-2.5 py-2 text-center font-medium">第几次</th>
+                  <th className="whitespace-nowrap px-2.5 py-2 text-center font-medium">结果</th>
+                  <th className="whitespace-nowrap px-2.5 py-2 text-center font-medium">原因</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {(retriesData?.items || []).map(r => (
                   <tr key={r.id}>
-                    <td className="whitespace-nowrap px-2.5 py-2 font-mono text-[11px] text-fg-muted">
+                    <td className="whitespace-nowrap px-2.5 py-2 text-center font-mono text-[11px] text-fg-muted">
                       {r.at ? r.at.slice(5) : '-'}
                     </td>
-                    <td className="whitespace-nowrap px-2.5 py-2 text-fg-secondary">
+                    <td className="whitespace-nowrap px-2.5 py-2 text-center text-fg-secondary">
                       {RETRY_KIND_LABEL[r.kind] || r.kind || '-'}
                     </td>
-                    <td
-                      className="max-w-[180px] truncate px-2.5 py-2 font-mono text-[11px] text-fg-secondary"
-                      title={r.target}
-                    >
-                      {r.target || '-'}
+                    <td className="px-2.5 py-2 text-center">
+                      <Tooltip content={r.target || '-'} wide className="w-full min-w-0">
+                        <span className="block w-full min-w-0 truncate font-mono text-[11px] text-fg-secondary">
+                          {r.target || '-'}
+                        </span>
+                      </Tooltip>
                     </td>
-                    <td className="whitespace-nowrap px-2.5 py-2 text-right tabular-nums text-fg-muted">
-                      {r.kind === 'continue' ? `${r.attempt} 次` : `${r.attempt} / ${r.total}`}
+                    <td className="whitespace-nowrap px-2.5 py-2 text-center tabular-nums text-fg-muted">
+                      {r.attempt} 次
                     </td>
-                    <td className="px-2.5 py-2 text-fg-secondary">
-                      {r.result && (
+                    <td className="whitespace-nowrap px-2.5 py-2 text-center">
+                      {r.result ? (
                         <Badge tone={/成功|恢复|已提交/.test(r.result) ? 'green' : 'amber'}>
                           {r.result}
                         </Badge>
+                      ) : (
+                        '-'
                       )}
-                      {r.message && (
-                        <span className="ml-1 break-all text-[11px] text-fg-muted">
-                          {r.message}
-                        </span>
+                    </td>
+                    <td className="px-2.5 py-2 text-center">
+                      {r.message ? (
+                        <Tooltip content={r.message} wide className="w-full min-w-0">
+                          <span className="block w-full min-w-0 truncate text-[11px] text-fg-muted">
+                            {r.message}
+                          </span>
+                        </Tooltip>
+                      ) : (
+                        '-'
                       )}
                     </td>
                   </tr>
