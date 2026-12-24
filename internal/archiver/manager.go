@@ -427,18 +427,20 @@ func (m *Manager) RetryTask(id string, req RetryRequest) (*store.Task, error) {
 	if port <= 0 {
 		port = t.ImapPort
 	}
+	if active := m.hasActiveTask(t.Mailbox); active != nil && active.ID != id {
+		return nil, fmt.Errorf("该邮箱已有未结束的任务（%s），请先处理", active.ID)
+	}
+	nextRetry := t.RetryCount + 1
 	fields := map[string]any{
 		"status": store.StatusWait, "error_msg": "", "imap_host": host, "imap_port": port,
-		"end_time": "", "retry_count": t.RetryCount + 1, "done_count": 0, "done_size": 0,
+		"end_time": "", "retry_count": nextRetry, "done_count": 0, "done_size": 0,
 		"fail_count": 0, "current_folder": "", "total_size": 0, "mail_count": 0, "folder_count": 0,
 	}
 	if err := m.st.UpdateTask(id, fields); err != nil {
 		return nil, err
 	}
 	_ = m.st.FolderDoneReset(id)
-	if active := m.hasActiveTask(t.Mailbox); active != nil && active.ID != id {
-		return nil, fmt.Errorf("该邮箱已有未结束的任务（%s），请先处理", active.ID)
-	}
+	_ = m.st.AddRetry(id, "continue", t.Mailbox, nextRetry, 1, "手动点击继续，重新输入密码后从已下载部分续传", "已提交")
 	m.submit(id, req.Password)
 	m.emitTask()
 	nt, _ := m.st.GetTask(id)

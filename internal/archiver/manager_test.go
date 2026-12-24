@@ -312,6 +312,20 @@ func TestShutdownInterruptKeepsWorkDirAndContinueSucceeds(t *testing.T) {
 	if done.DoneCount != 6 || done.MailCount != 6 {
 		t.Fatalf("continued task counts: done=%d total=%d", done.DoneCount, done.MailCount)
 	}
+	retryRows, err := st.ListRetries(task.ID)
+	if err != nil {
+		t.Fatalf("list retries: %v", err)
+	}
+	foundContinue := false
+	for _, r := range retryRows {
+		if r.Kind == "continue" && r.Result == "已提交" {
+			foundContinue = true
+			break
+		}
+	}
+	if !foundContinue {
+		t.Fatalf("manual continue record not written: %+v", retryRows)
+	}
 }
 
 func TestMarkInterruptedFailedIncludesQueuedTasks(t *testing.T) {

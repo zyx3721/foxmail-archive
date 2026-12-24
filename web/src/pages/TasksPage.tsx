@@ -46,6 +46,13 @@ function taskElapsedSeconds(t: Task): number | null {
   return Math.max(0, Math.round((end - start) / 1000));
 }
 
+const RETRY_KIND_LABEL: Record<string, string> = {
+  batch: '批次',
+  mail: '邮件',
+  save: '保存',
+  continue: '继续',
+};
+
 const TASK_STATUS_OPTIONS = [
   { value: '0', label: '排队中' },
   { value: '1', label: '归档中' },
@@ -919,7 +926,7 @@ export default function TasksPage({
         {retriesLoading ? (
           <Empty text="加载中…" />
         ) : !retriesData?.items?.length ? (
-          <Empty text="这个任务没有继续记录" />
+          <Empty text="暂无继续/重试明细（旧版本手动继续未写入记录，可能继续后直接完成）" />
         ) : (
           <div className="max-h-[60vh] overflow-auto rounded-lg border border-slate-200 dark:border-slate-700">
             <table className="w-full text-left text-xs">
@@ -939,7 +946,7 @@ export default function TasksPage({
                       {r.at ? r.at.slice(5) : '-'}
                     </td>
                     <td className="whitespace-nowrap px-2.5 py-2 text-fg-secondary">
-                      {r.kind || '-'}
+                      {RETRY_KIND_LABEL[r.kind] || r.kind || '-'}
                     </td>
                     <td
                       className="max-w-[180px] truncate px-2.5 py-2 font-mono text-[11px] text-fg-secondary"
@@ -948,11 +955,11 @@ export default function TasksPage({
                       {r.target || '-'}
                     </td>
                     <td className="whitespace-nowrap px-2.5 py-2 text-right tabular-nums text-fg-muted">
-                      {r.attempt} / {r.total}
+                      {r.kind === 'continue' ? `${r.attempt} 次` : `${r.attempt} / ${r.total}`}
                     </td>
                     <td className="px-2.5 py-2 text-fg-secondary">
                       {r.result && (
-                        <Badge tone={/成功|恢复/.test(r.result) ? 'green' : 'amber'}>
+                        <Badge tone={/成功|恢复|已提交/.test(r.result) ? 'green' : 'amber'}>
                           {r.result}
                         </Badge>
                       )}
