@@ -74,10 +74,14 @@ func (s *Server) failErr(w http.ResponseWriter, status int, err error) {
 }
 
 func decodeBody(r *http.Request, dst any) error {
+	return decodeBodyLimit(r, dst, 4*1024*1024)
+}
+
+func decodeBodyLimit(r *http.Request, dst any, maxBytes int64) error {
 	if r.Body == nil {
 		return errors.New("请求体为空")
 	}
-	data, err := io.ReadAll(io.LimitReader(r.Body, 4*1024*1024))
+	data, err := io.ReadAll(io.LimitReader(r.Body, maxBytes))
 	if err != nil {
 		return err
 	}

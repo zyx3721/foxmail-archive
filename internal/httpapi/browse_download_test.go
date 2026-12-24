@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -162,6 +163,61 @@ func TestBrowseDownloadToFolderDirectly(t *testing.T) {
 	entries, _ := os.ReadDir(dest)
 	if len(entries) != 3 {
 		t.Fatalf("unexpected files in dest: %v", entries)
+	}
+}
+
+func TestBrowseDownloadHasNoItemLimit(t *testing.T) {
+	dir := t.TempDir()
+	zipPath := filepath.Join(dir, "big.zip")
+	const count = 1001
+	entries := make(map[string]string, count)
+	items := make([]map[string]string, 0, count)
+	for i := 0; i < count; i++ {
+		name := fmt.Sprintf("001_收件箱/%05d_m.eml", i+1)
+		entries[name] = "mail"
+		items = append(items, map[string]string{"task_id": "t1", "folder": "收件箱", "name": name})
+	}
+	writeTestArchive(t, zipPath, entries)
+	st, err := store.Open(filepath.Join(dir, "tasks.db"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.CreateTask(&store.Task{
+		ID: "t1", Mailbox: "a@b.com", Status: store.StatusSuccess, ZipPath: zipPath,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(dir, "downloads")
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h := New(Deps{Cfg: &config.Config{Host: "127.0.0.1"}, Store: st})
+	payload, _ := json.Marshal(map[string]any{"dest_dir": dest, "items": items})
+	req := httptest.NewRequest(http.MethodPost, "/api/browse/download", bytes.NewReader(payload))
+	req.Host = "127.0.0.1:8765"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Foxmail-Archive", "1")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Saved int `json:"saved"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v body=%s", err, rec.Body.String())
+	}
+	if !resp.OK || resp.Data.Saved != count {
+		t.Fatalf("unexpected response: %+v", resp)
+	}
+	files, _ := os.ReadDir(dest)
+	if len(files) != count {
+		t.Fatalf("saved files = %d, want %d", len(files), count)
 	}
 }
 

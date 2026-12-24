@@ -4,6 +4,7 @@ package foxmailenv
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io/fs"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf16"
 
 	"golang.org/x/sys/windows/registry"
 )
@@ -452,7 +454,111 @@ func OpenBrowser(url string) error {
 	return cmd.Start()
 }
 
-// PickFolder opens the native Windows folder picker and returns the selected directory.
+func encodePowerShellCommand(script string) string {
+	units := utf16.Encode([]rune(script))
+	b := make([]byte, len(units)*2)
+	for i, u := range units {
+		b[i*2] = byte(u)
+		b[i*2+1] = byte(u >> 8)
+	}
+	return base64.StdEncoding.EncodeToString(b)
+}
+
+// modernFolderPickerScript uses the Vista+ IFileOpenDialog common item dialog
+// (Explorer-style picker) instead of the legacy tree-style FolderBrowserDialog.
+const modernFolderPickerScript = `$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$src = @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class ModernFolderPicker
+{
+    [ComImport, Guid("DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7")]
+    private class FileOpenDialog
+    {
+    }
+
+    [ComImport, Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellItem
+    {
+        void BindToHandler(IntPtr pbc, ref Guid bhid, ref Guid riid, out IntPtr ppv);
+        void GetParent(out IShellItem ppsi);
+        void GetDisplayName(uint sigdnName, [MarshalAs(UnmanagedType.LPWStr)] out string ppszName);
+        void GetAttributes(uint sfgaoMask, out uint psfgaoAttribs);
+        void Compare(IShellItem psi, uint hint, out int piOrder);
+    }
+
+    [ComImport, Guid("42f85136-db7e-439c-85f1-e4075d135fc8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IFileOpenDialog
+    {
+        [PreserveSig] int Show(IntPtr parent);
+        void SetFileTypes(uint cFileTypes, IntPtr rgFilterSpec);
+        void SetFileTypeIndex(uint iFileType);
+        void GetFileTypeIndex(out uint piFileType);
+        void Advise(IntPtr pfde, out uint pdwCookie);
+        void Unadvise(uint dwCookie);
+        void SetOptions(uint fos);
+        void GetOptions(out uint pfos);
+        void SetDefaultFolder(IShellItem psi);
+        void SetFolder(IShellItem psi);
+        void GetFolder(out IShellItem ppsi);
+        void GetCurrentSelection(out IShellItem ppsi);
+        void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+        void GetFileName([MarshalAs(UnmanagedType.LPWStr)] out string pszName);
+        void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string pszTitle);
+        void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string pszText);
+        void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string pszLabel);
+        void GetResult(out IShellItem ppsi);
+        void AddPlace(IShellItem psi, int fdap);
+        void SetDefaultExtension([MarshalAs(UnmanagedType.LPWStr)] string pszDefaultExtension);
+        void Close(int hr);
+        void SetClientGuid(ref Guid guid);
+        void ClearClientData();
+        void SetFilter(IntPtr pFilter);
+        void GetResults(out IntPtr ppenum);
+        void GetSelectedItems(out IntPtr ppsai);
+    }
+
+    public static string Pick(string title)
+    {
+        const uint FOS_NOCHANGEDIR = 0x8;
+        const uint FOS_PICKFOLDERS = 0x20;
+        const uint FOS_FORCEFILESYSTEM = 0x40;
+        const uint FOS_PATHMUSTEXIST = 0x800;
+        const uint SIGDN_FILESYSPATH = 0x80058000;
+        const int ERROR_CANCELLED = unchecked((int)0x800704C7);
+
+        IFileOpenDialog dialog = (IFileOpenDialog)new FileOpenDialog();
+        try
+        {
+            uint options;
+            dialog.GetOptions(out options);
+            options |= FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR;
+            dialog.SetOptions(options);
+            if (!string.IsNullOrEmpty(title)) dialog.SetTitle(title);
+            int hr = dialog.Show(IntPtr.Zero);
+            if (hr == ERROR_CANCELLED) return null;
+            if (hr != 0) Marshal.ThrowExceptionForHR(hr);
+            IShellItem item;
+            dialog.GetResult(out item);
+            string path;
+            item.GetDisplayName(SIGDN_FILESYSPATH, out path);
+            return path;
+        }
+        finally
+        {
+            Marshal.ReleaseComObject(dialog);
+        }
+    }
+}
+'@
+Add-Type -TypeDefinition $src -Language CSharp
+$title = $env:FOXMAIL_PICK_TITLE
+[Console]::Out.Write([ModernFolderPicker]::Pick($title))
+`
+
+// PickFolder opens the modern Windows folder picker and returns the selected directory.
 func PickFolder(title string) (string, error) {
 	exe := powershellPath()
 	if exe == "" {
@@ -464,13 +570,8 @@ func PickFolder(title string) (string, error) {
 	}
 	pickFolderMu.Lock()
 	defer pickFolderMu.Unlock()
-	script := `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ` +
-		`Add-Type -AssemblyName System.Windows.Forms; ` +
-		`$d = New-Object System.Windows.Forms.FolderBrowserDialog; ` +
-		`$d.Description = '` + strings.ReplaceAll(title, "'", "''") + `'; ` +
-		`$d.ShowNewFolderButton = $true; ` +
-		`if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.SelectedPath) }`
-	cmd := exec.Command(exe, "-STA", "-NoProfile", "-WindowStyle", "Hidden", "-Command", script)
+	cmd := exec.Command(exe, "-STA", "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", encodePowerShellCommand(modernFolderPickerScript))
+	cmd.Env = append(os.Environ(), "FOXMAIL_PICK_TITLE="+title)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	out, err := cmd.Output()
 	if err != nil {

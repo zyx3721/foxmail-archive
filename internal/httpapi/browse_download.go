@@ -18,8 +18,6 @@ import (
 	"foxmail-archive/internal/store"
 )
 
-const maxBrowseDownloadItems = 1000
-
 type browseDownloadItem struct {
 	TaskID string `json:"task_id"`
 	Folder string `json:"folder"`
@@ -30,6 +28,40 @@ type resolvedMailEntry struct {
 	task *store.Task
 	file *zip.File
 	rel  string
+}
+
+type zipSession struct {
+	zr    *zip.ReadCloser
+	byRel map[string]*zip.File
+}
+
+func openZipSession(path string) (*zipSession, error) {
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		return nil, err
+	}
+	byRel := make(map[string]*zip.File, len(zr.File))
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		rel := strings.TrimPrefix(strings.ReplaceAll(f.Name, "\\", "/"), "/")
+		if rel != "" {
+			byRel[rel] = f
+		}
+	}
+	return &zipSession{zr: zr, byRel: byRel}, nil
+}
+
+func (z *zipSession) match(folder, name string) (*zip.File, string, error) {
+	norm := strings.TrimSpace(strings.ReplaceAll(name, "\\", "/"))
+	if strings.Contains(norm, "/") {
+		rel := strings.TrimPrefix(norm, "/")
+		if f := z.byRel[rel]; f != nil {
+			return f, rel, nil
+		}
+	}
+	return store.MatchZipEntryFile(z.zr.File, folder, name)
 }
 
 // handleBrowsePickFolder opens the native folder picker on the host machine.
@@ -73,16 +105,12 @@ func (s *Server) handleBrowseDownload(w http.ResponseWriter, r *http.Request) {
 		Items   []browseDownloadItem `json:"items"`
 		DestDir string               `json:"dest_dir"`
 	}
-	if err := decodeBody(r, &body); err != nil {
+	if err := decodeBodyLimit(r, &body, 64*1024*1024); err != nil {
 		s.failErr(w, 400, err)
 		return
 	}
 	if len(body.Items) == 0 {
 		s.fail(w, 400, "empty_selection", "请先勾选要下载的邮件")
-		return
-	}
-	if len(body.Items) > maxBrowseDownloadItems {
-		s.fail(w, 400, "too_many_items", fmt.Sprintf("一次最多下载 %d 封邮件，请分批勾选下载", maxBrowseDownloadItems))
 		return
 	}
 
@@ -118,11 +146,11 @@ func (s *Server) handleBrowseDownload(w http.ResponseWriter, r *http.Request) {
 		destDir = abs
 	}
 
-	readers := map[string]*zip.ReadCloser{}
+	readers := map[string]*zipSession{}
 	tasks := map[string]*store.Task{}
 	defer func() {
-		for _, zr := range readers {
-			_ = zr.Close()
+		for _, zs := range readers {
+			_ = zs.zr.Close()
 		}
 	}()
 
@@ -146,17 +174,17 @@ func (s *Server) handleBrowseDownload(w http.ResponseWriter, r *http.Request) {
 			tasks[it.TaskID] = t
 			task = t
 		}
-		zr, ok := readers[it.TaskID]
+		zs, ok := readers[it.TaskID]
 		if !ok {
-			z, err := zip.OpenReader(task.ZipPath)
+			z, err := openZipSession(task.ZipPath)
 			if err != nil {
 				s.failErr(w, 400, fmt.Errorf("打开归档包失败：%w", err))
 				return
 			}
 			readers[it.TaskID] = z
-			zr = z
+			zs = z
 		}
-		file, rel, err := store.MatchZipEntryFile(zr.File, it.Folder, it.Name)
+		file, rel, err := zs.match(it.Folder, it.Name)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				s.fail(w, 404, "not_found", "归档包里找不到所选邮件（归档包可能已变化，请重新搜索）")
