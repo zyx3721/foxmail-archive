@@ -173,6 +173,39 @@ func TestStateCacheAndInvalidation(t *testing.T) {
 	}
 }
 
+func TestBackupMtimeIgnoresHistoricalArchiveEvent(t *testing.T) {
+	base := t.TempDir()
+	svc, backup, _ := newCacheTestService(t, base)
+	name := "renamed@example.com"
+	dir := filepath.Join(backup, name)
+	folders := []foxmailprofile.Folder{{Raw: "INBOX", Display: "收件箱"}}
+	b, err := foxmailprofile.Open(dir, name, folders, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dirTime := time.Date(2026, 12, 24, 21, 45, 0, 0, time.Local)
+	if err := os.Chtimes(dir, dirTime, dirTime); err != nil {
+		t.Fatal(err)
+	}
+	vcfg := svc.cfg.LoadVault()
+	vcfg.Events = []map[string]any{
+		{"time": "2026-12-20 08:00:00", "action": "archive", "dir": name, "mailbox": name},
+	}
+	if err := svc.cfg.SaveVault(vcfg); err != nil {
+		t.Fatal(err)
+	}
+	st := svc.State()
+	if len(st.Backups) != 1 {
+		t.Fatalf("backups = %d, want 1", len(st.Backups))
+	}
+	if got := st.Backups[0].Mtime; got != "2026-12-24 21:45" {
+		t.Fatalf("backup mtime = %q, want directory mtime 2026-12-24 21:45", got)
+	}
+}
+
 func TestSummaryMatchesState(t *testing.T) {
 	base := t.TempDir()
 	svc, _, _ := newCacheTestService(t, base)

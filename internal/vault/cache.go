@@ -150,25 +150,9 @@ func (s *Service) buildState() State {
 	for _, a := range accounts {
 		inFox[a.Dir] = true
 	}
-	archiveTimes := map[string]string{}
-	for _, ev := range vcfg.Events {
-		action, _ := ev["action"].(string)
-		dir, _ := ev["dir"].(string)
-		if action != "archive" || dir == "" {
-			continue
-		}
-		if _, ok := archiveTimes[dir]; ok {
-			continue
-		}
-		if ts, ok := ev["time"].(string); ok && ts != "" {
-			archiveTimes[dir] = formatEventTime(ts)
-		}
-	}
 	for i := range backups {
 		backups[i].InFoxmail = inFox[backups[i].Dir]
-		if ts := archiveTimes[backups[i].Dir]; ts != "" {
-			backups[i].Mtime = ts
-		} else if st, err := os.Stat(backups[i].Path); err == nil {
+		if st, err := os.Stat(backups[i].Path); err == nil {
 			backups[i].Mtime = st.ModTime().Format("2006-01-02 15:04")
 		}
 	}
