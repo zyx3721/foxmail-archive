@@ -43,6 +43,36 @@ type Server struct {
 	d        Deps
 	indexMu  sync.Mutex
 	indexing bool
+
+	foxmailMu      sync.Mutex
+	foxmailAt      time.Time
+	foxmailRunning bool
+	foxmailDetect  func() bool
+}
+
+const foxmailStatusTTL = time.Second
+
+// foxmailRunningStatus detects Foxmail process state with a short coalescing cache
+// so concurrent pollers share one tasklist invocation.
+func (s *Server) foxmailRunningStatus() bool {
+	s.foxmailMu.Lock()
+	defer s.foxmailMu.Unlock()
+	if !s.foxmailAt.IsZero() && time.Since(s.foxmailAt) < foxmailStatusTTL {
+		return s.foxmailRunning
+	}
+	detect := s.foxmailDetect
+	if detect == nil {
+		detect = foxmailenv.FoxmailRunning
+	}
+	s.foxmailRunning = detect()
+	s.foxmailAt = time.Now()
+	return s.foxmailRunning
+}
+
+func (s *Server) resetFoxmailRunningCache() {
+	s.foxmailMu.Lock()
+	s.foxmailAt = time.Time{}
+	s.foxmailMu.Unlock()
 }
 
 func New(d Deps) http.Handler {
@@ -242,11 +272,25 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, segs []string) {
 		s.handleBrowse(w, r, segs[1:])
 	case "vault":
 		s.handleVault(w, r, segs[1:])
+	case "foxmail":
+		s.handleFoxmailStatus(w, r, segs[1:])
 	case "push":
 		s.handlePush(w, r, segs[1:])
 	default:
 		s.fail(w, http.StatusNotFound, "not_found", "接口不存在")
 	}
+}
+
+func (s *Server) handleFoxmailStatus(w http.ResponseWriter, r *http.Request, segs []string) {
+	if len(segs) != 1 || segs[0] != "status" {
+		s.fail(w, 404, "not_found", "接口不存在")
+		return
+	}
+	if r.Method != http.MethodGet {
+		s.fail(w, 405, "method_not_allowed", "方法不允许")
+		return
+	}
+	s.ok(w, map[string]any{"running": s.foxmailRunningStatus()})
 }
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
@@ -1343,12 +1387,14 @@ func (s *Server) handleVault(w http.ResponseWriter, r *http.Request, segs []stri
 		switch segs[1] {
 		case "quit":
 			ok := s.d.Vault.QuitFoxmail()
+			s.resetFoxmailRunningCache()
 			s.ok(w, map[string]any{"quit": ok})
 		case "open":
 			if err := s.d.Vault.OpenFoxmail(); err != nil {
 				s.failErr(w, 400, err)
 				return
 			}
+			s.resetFoxmailRunningCache()
 			s.ok(w, map[string]any{})
 		default:
 			s.fail(w, 404, "not_found", "接口不存在")

@@ -272,6 +272,7 @@ All endpoints live under `/api`. Success responses are `{ "ok": true, "data": ..
 | Browse | `GET /api/browse/tasks`, `GET /api/browse/tasks/{id}/{folders\|mails\|mail\|raw}`, `GET /api/browse/tasks/{id}/attachment?folder=...&name=...&index=N`, `POST /api/browse/pick-folder`, `POST /api/browse/download` (save into `dest_dir`, or return zip when omitted) |
 | Search | `GET /api/search` (keyword, fields, `task_id` / mailbox, date range and paging; results include `snippet`) |
 | Vault | `GET /api/vault/state`, `POST /api/vault/reveal`, `POST /api/vault/events/clear`, `POST /api/vault/accounts/{archive\|restore\|delete\|rename}`, `POST /api/vault/foxmail/{quit\|open}` |
+| Foxmail process | `GET /api/foxmail/status` (lightweight Foxmail running check; polled every 5s by the UI with a 1s coalescing cache on the server) |
 | Collect | `POST /api/vault/collect`, `POST /api/vault/collect/resume`, `GET /api/vault/collect/status`, `POST /api/vault/collect/cancel`, `POST /api/vault/collect/delete` |
 | Ingest | `GET /api/push/state`, `POST /api/push/start`, `POST /api/push/stop`, `POST /api/push/ingest` |
 

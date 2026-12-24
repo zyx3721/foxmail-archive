@@ -125,7 +125,13 @@ function GuideLink({ onClick, children }: { onClick: () => void; children: React
   );
 }
 
-export default function OverviewPage({ onNavigate }: { onNavigate: (page: string) => void }) {
+export default function OverviewPage({
+  onNavigate,
+  foxmailRunning,
+}: {
+  onNavigate: (page: string) => void;
+  foxmailRunning?: boolean;
+}) {
   const { data, isLoading } = useQuery({
     queryKey: ['overview'],
     queryFn: () => api<Overview>('/overview'),
@@ -180,12 +186,12 @@ export default function OverviewPage({ onNavigate }: { onNavigate: (page: string
         />
         <Stat
           label="Foxmail 进程"
-          value={data.foxmail_running ? '运行中' : '未运行'}
+          value={foxmailRunning === undefined ? '检测中…' : foxmailRunning ? '运行中' : '未运行'}
           sub={data.platform}
-          tone={data.foxmail_running ? 'text-emerald-600 dark:text-emerald-400' : 'text-fg-muted'}
+          tone={foxmailRunning ? 'text-emerald-600 dark:text-emerald-400' : 'text-fg-muted'}
           icon="activity"
           iconClass={
-            data.foxmail_running
+            foxmailRunning
               ? 'border-emerald-200 bg-emerald-50 text-emerald-600 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
               : 'border-slate-200 bg-slate-50 text-fg-muted dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400'
           }

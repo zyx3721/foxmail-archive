@@ -270,6 +270,7 @@ GO_BIN=/path/to/go1.20.14/bin/go VERSION=1.0.0 bash scripts/build-mac.sh
 | 浏览 | `GET /api/browse/tasks`、`GET /api/browse/tasks/{id}/{folders\|mails\|mail\|raw}`、`GET /api/browse/tasks/{id}/attachment?folder=...&name=...&index=N`、`POST /api/browse/pick-folder`、`POST /api/browse/download`（保存到所选目录，或省略 `dest_dir` 返回 zip） |
 | 检索 | `GET /api/search`（关键词、字段、`task_id` / 邮箱、时间范围与分页；结果含 `snippet`） |
 | 备份库 | `GET /api/vault/state`、`POST /api/vault/reveal`、`POST /api/vault/events/clear`、`POST /api/vault/accounts/{archive\|restore\|delete\|rename}`、`POST /api/vault/foxmail/{quit\|open}` |
+| Foxmail 进程 | `GET /api/foxmail/status`（轻量查询 Foxmail 是否运行；前端每 5 秒轮询，服务端 1 秒合并缓存） |
 | 采集 | `POST /api/vault/collect`、`POST /api/vault/collect/resume`、`GET /api/vault/collect/status`、`POST /api/vault/collect/cancel`、`POST /api/vault/collect/delete` |
 | 灌入 | `GET /api/push/state`、`POST /api/push/start`、`POST /api/push/stop`、`POST /api/push/ingest` |
 

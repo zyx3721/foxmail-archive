@@ -174,6 +174,13 @@ function AppInner() {
     refetchInterval: 30000,
     staleTime: 5000,
   });
+  const { data: foxmailStatus } = useQuery({
+    queryKey: ['foxmailRunning'],
+    queryFn: () => api<{ running: boolean }>('/foxmail/status'),
+    refetchInterval: 5000,
+    staleTime: 2000,
+    refetchOnWindowFocus: true,
+  });
   const { data: archiveStats } = useQuery({
     queryKey: ['stats'],
     queryFn: () => api<ArchiveStats>('/stats'),
@@ -194,10 +201,12 @@ function AppInner() {
       } else {
         toast('已打开 Foxmail', 'ok');
         window.setTimeout(() => {
+          qc.invalidateQueries({ queryKey: ['foxmailRunning'] });
           qc.invalidateQueries({ queryKey: ['vaultState'] });
           qc.invalidateQueries({ queryKey: ['overview'] });
-        }, 1500);
+        }, 2000);
       }
+      qc.invalidateQueries({ queryKey: ['foxmailRunning'] });
       qc.invalidateQueries({ queryKey: ['vaultState'] });
       qc.invalidateQueries({ queryKey: ['overview'] });
     },
@@ -269,6 +278,7 @@ function AppInner() {
     if (type === 'vault-changed') {
       qc.invalidateQueries({ queryKey: ['vaultState'] });
       qc.invalidateQueries({ queryKey: ['overview'] });
+      qc.invalidateQueries({ queryKey: ['foxmailRunning'] });
     }
     if (type === 'index-updated') {
       qc.invalidateQueries({ queryKey: ['stats'] });
@@ -277,7 +287,9 @@ function AppInner() {
     if (timer.current) return;
     timer.current = window.setTimeout(() => {
       timer.current = undefined;
-      qc.invalidateQueries({ predicate: q => q.queryKey[0] !== 'vaultState' });
+      qc.invalidateQueries({
+        predicate: q => q.queryKey[0] !== 'vaultState' && q.queryKey[0] !== 'foxmailRunning',
+      });
     }, 450);
   });
 
@@ -292,7 +304,7 @@ function AppInner() {
   let content: React.ReactNode = null;
   switch (page) {
     case 'overview':
-      content = <OverviewPage onNavigate={navigate} />;
+      content = <OverviewPage onNavigate={navigate} foxmailRunning={foxmailStatus?.running} />;
       break;
     case 'probe':
       content = (
@@ -332,7 +344,7 @@ function AppInner() {
       content = <SettingsPage />;
       break;
     default:
-      content = <OverviewPage onNavigate={navigate} />;
+      content = <OverviewPage onNavigate={navigate} foxmailRunning={foxmailStatus?.running} />;
   }
 
   return (
@@ -463,7 +475,7 @@ function AppInner() {
             <span
               className={cn(
                 'inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium',
-                vault?.running
+                foxmailStatus?.running
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
                   : 'border-slate-200 bg-slate-50 text-fg-secondary dark:border-slate-700 dark:bg-slate-800'
               )}
@@ -471,16 +483,20 @@ function AppInner() {
               <span
                 className={cn(
                   'h-1.5 w-1.5 rounded-full',
-                  vault?.running ? 'bg-emerald-500' : 'bg-slate-400 dark:bg-slate-500'
+                  foxmailStatus?.running ? 'bg-emerald-500' : 'bg-slate-400 dark:bg-slate-500'
                 )}
               />
-              {vault ? (vault.running ? 'Foxmail 运行中' : 'Foxmail 未运行') : 'Foxmail 检测中…'}
+              {foxmailStatus
+                ? foxmailStatus.running
+                  ? 'Foxmail 运行中'
+                  : 'Foxmail 未运行'
+                : 'Foxmail 检测中…'}
             </span>
             <Button
               size="md"
               variant="softDanger"
               onClick={() => procMut.mutate('quit')}
-              disabled={!vault?.running || procMut.isPending}
+              disabled={!foxmailStatus?.running || procMut.isPending}
             >
               退出 Foxmail
             </Button>
@@ -488,7 +504,7 @@ function AppInner() {
               size="md"
               variant="softSuccess"
               onClick={() => procMut.mutate('open')}
-              disabled={procMut.isPending || !!vault?.running}
+              disabled={procMut.isPending || !!foxmailStatus?.running}
             >
               打开 Foxmail
             </Button>
