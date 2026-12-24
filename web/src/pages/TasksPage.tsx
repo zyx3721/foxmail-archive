@@ -941,7 +941,7 @@ export default function TasksPage({
       <Modal
         open={!!retryLogTask}
         title={`继续记录 · ${retryLogTask?.mailbox || ''}`}
-        width="max-w-3xl"
+        width="max-w-5xl"
         onClose={() => setRetryLogTask(null)}
         footer={<Button onClick={() => setRetryLogTask(null)}>关闭</Button>}
       >
@@ -951,13 +951,13 @@ export default function TasksPage({
           <Empty text="暂无继续/重试明细（旧版本手动继续未写入记录，可能继续后直接完成）" />
         ) : (
           <div className="max-h-[60vh] overflow-auto rounded-lg border border-slate-200 dark:border-slate-700">
-            <table className="w-full min-w-[680px] table-fixed text-center text-xs">
+            <table className="w-full min-w-[860px] table-fixed text-center text-xs">
               <colgroup>
-                <col className="w-[96px]" />
-                <col className="w-[64px]" />
-                <col className="w-[200px]" />
+                <col className="w-[150px]" />
                 <col className="w-[72px]" />
-                <col className="w-[80px]" />
+                <col className="w-[220px]" />
+                <col className="w-[76px]" />
+                <col className="w-[88px]" />
                 <col />
               </colgroup>
               <thead className="bg-slate-50 text-fg-muted dark:bg-slate-800/70">
@@ -974,7 +974,7 @@ export default function TasksPage({
                 {(retriesData?.items || []).map(r => (
                   <tr key={r.id}>
                     <td className="whitespace-nowrap px-2.5 py-2 text-center font-mono text-[11px] text-fg-muted">
-                      {r.at ? r.at.slice(5) : '-'}
+                      {r.at || '-'}
                     </td>
                     <td className="whitespace-nowrap px-2.5 py-2 text-center">
                       <Badge tone={retryKindMeta(r.kind).tone}>{retryKindMeta(r.kind).label}</Badge>
