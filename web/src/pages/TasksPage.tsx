@@ -629,9 +629,6 @@ export default function TasksPage({
                           <Button size="sm" variant="primary" onClick={() => download(t.id, 'zip')}>
                             下载 zip
                           </Button>
-                          <Button size="sm" onClick={() => download(t.id, 'flat')}>
-                            平铺包
-                          </Button>
                           <Button size="sm" onClick={() => download(t.id, 'foxmail')}>
                             Mac 档案
                           </Button>
@@ -971,7 +968,7 @@ export default function TasksPage({
             checked={deleteFiles}
             onChange={e => setDeleteFiles(e.target.checked)}
           />
-          同时删除磁盘上的归档 zip 与平铺包（不可恢复）
+          同时删除磁盘上的归档 zip（不可恢复）
         </label>
       </Confirm>
     </div>

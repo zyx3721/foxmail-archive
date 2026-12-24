@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -28,8 +27,6 @@ type csvRow struct {
 	Subject string
 	File    string
 }
-
-var illegalNameRe = regexp.MustCompile(`[\\/:*?"<>|\r\n\t]`)
 
 const guideText = `邮件归档包 —— 导入说明
 ========================================
@@ -202,132 +199,6 @@ func PackWorkDir(cfgDir string, task *store.Task, workDir string, totals []store
 		return zipPath, 0, nil
 	}
 	return zipPath, st.Size(), nil
-}
-
-// FlatZipPath returns the flat-package path next to the layered zip.
-func FlatZipPath(zipPath string) string {
-	ext := filepath.Ext(zipPath)
-	if ext == "" {
-		ext = ".zip"
-	}
-	return strings.TrimSuffix(zipPath, ext) + "_平铺" + ext
-}
-
-func flatEntryName(folder, name string) string {
-	folder = strings.ReplaceAll(folder, "\\", "/")
-	parts := []string{}
-	for _, p := range strings.Split(folder, "/") {
-		if p != "" {
-			parts = append(parts, p)
-		}
-	}
-	tag := strings.Trim(illegalNameRe.ReplaceAllString(strings.Join(parts, "_"), "_"), "_")
-	base := strings.Trim(illegalNameRe.ReplaceAllString(filepath.Base(name), "_"), "")
-	if base == "" {
-		base = "未命名.eml"
-	}
-	if !strings.HasSuffix(strings.ToLower(base), ".eml") {
-		base += ".eml"
-	}
-	if tag == "" {
-		return truncateRunes(base, 180)
-	}
-	return truncateRunes("["+truncateRunes(tag, 48)+"] "+base, 180)
-}
-
-// BuildFlatZip converts the layered zip into a flat zip of .eml files with [folder] prefixes.
-func BuildFlatZip(srcZip, dstZip string) (int, error) {
-	zin, err := zip.OpenReader(srcZip)
-	if err != nil {
-		return 0, err
-	}
-	defer zin.Close()
-	var items []*zip.File
-	for _, f := range zin.File {
-		if !f.FileInfo().IsDir() && strings.HasSuffix(strings.ToLower(f.Name), ".eml") {
-			items = append(items, f)
-		}
-	}
-	if len(items) == 0 {
-		return 0, errors.New("归档包里没有 .eml 文件")
-	}
-	if err := os.MkdirAll(filepath.Dir(dstZip), 0o755); err != nil {
-		return 0, err
-	}
-	tmp := dstZip + ".part"
-	out, err := os.Create(tmp)
-	if err != nil {
-		return 0, err
-	}
-	zw := zip.NewWriter(out)
-	used := map[string]bool{}
-	count := 0
-	for _, f := range items {
-		folder := ""
-		rel := strings.TrimPrefix(strings.ReplaceAll(f.Name, "\\", "/"), "/")
-		if i := strings.LastIndex(rel, "/"); i >= 0 {
-			folder = rel[:i]
-		}
-		arc := flatEntryName(folder, filepath.Base(rel))
-		if used[arc] {
-			ext := filepath.Ext(arc)
-			stem := strings.TrimSuffix(arc, ext)
-			n := 2
-			for used[fmt.Sprintf("%s(%d)%s", stem, n, ext)] {
-				n++
-			}
-			arc = fmt.Sprintf("%s(%d)%s", stem, n, ext)
-		}
-		used[arc] = true
-		rc, err := f.Open()
-		if err != nil {
-			continue
-		}
-		header := &zip.FileHeader{Name: arc, Method: zip.Deflate}
-		if f.UncompressedSize64 >= 1024*1024 {
-			header.Method = zip.Store
-		}
-		w, err := zw.CreateHeader(header)
-		if err == nil {
-			_, _ = io.Copy(w, rc)
-			count++
-		}
-		_ = rc.Close()
-	}
-	if err := zw.Close(); err != nil {
-		_ = out.Close()
-		_ = os.Remove(tmp)
-		return 0, err
-	}
-	if err := out.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return 0, err
-	}
-	_ = os.Remove(dstZip)
-	if err := os.Rename(tmp, dstZip); err != nil {
-		_ = os.Remove(tmp)
-		return 0, err
-	}
-	return count, nil
-}
-
-// BuildFlatForTask ensures the flat zip for a completed task exists and returns its path.
-func (m *Manager) BuildFlatForTask(id string) (string, error) {
-	t, err := m.st.GetTask(id)
-	if err != nil || t == nil {
-		return "", errors.New("任务不存在")
-	}
-	if t.ZipPath == "" || !fileExists(t.ZipPath) {
-		return "", errors.New("归档文件已不在磁盘上（可能被移动或删除）")
-	}
-	dst := FlatZipPath(t.ZipPath)
-	if !fileExists(dst) {
-		if _, err := BuildFlatZip(t.ZipPath, dst); err != nil {
-			return "", err
-		}
-	}
-	m.emit("task-updated")
-	return dst, nil
 }
 
 // foldersFromZip obtains the raw/display folder list from 归档结构.json, task_folders or zip entries.

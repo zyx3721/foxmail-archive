@@ -1,5 +1,5 @@
 // Package archiver implements mailbox probing, queued archive tasks (parallel IMAP downloads),
-// packaging (zip / flat / Foxmail / Windows packages) and Foxmail import.
+// packaging (zip / Foxmail / Windows packages) and Foxmail import.
 package archiver
 
 import (
@@ -460,7 +460,6 @@ func (m *Manager) DeleteTask(id string, deleteFiles bool) error {
 	if deleteFiles {
 		if t.ZipPath != "" {
 			_ = removeFile(t.ZipPath)
-			_ = removeFile(FlatZipPath(t.ZipPath))
 		}
 	}
 	_ = m.idx.DeleteTaskIndex(id)

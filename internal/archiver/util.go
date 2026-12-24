@@ -63,17 +63,6 @@ func friendlyLoginError(err error) string {
 	return err.Error()
 }
 
-func truncateRunes(s string, n int) string {
-	if n <= 0 {
-		return ""
-	}
-	r := []rune(s)
-	if len(r) > n {
-		return string(r[:n])
-	}
-	return s
-}
-
 func countFiles(root, ext string) int {
 	n := 0
 	_ = filepath.Walk(root, func(_ string, info os.FileInfo, err error) error {

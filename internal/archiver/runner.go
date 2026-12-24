@@ -794,9 +794,6 @@ func (m *Manager) runTask(id string) {
 	}
 	m.emitTask()
 	go func(taskID, mailbox, zip string) {
-		if _, e := m.BuildFlatForTask(taskID); e != nil && m.logger != nil {
-			m.logger.Warnf("[平铺包] 生成失败：%v", e)
-		}
 		if m.idx != nil {
 			if e := m.idx.IndexArchive(taskID, mailbox, zip); e != nil && m.logger != nil {
 				m.logger.Warnf("[检索索引] 建立失败：%v", e)

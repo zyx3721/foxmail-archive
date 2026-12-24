@@ -77,6 +77,7 @@ func (s *Store) syncArchiveRoot(root string) (int, error) {
 		}
 		name := d.Name()
 		if !strings.EqualFold(filepath.Ext(name), ".zip") || strings.HasSuffix(name, "_平铺.zip") {
+			// 兼容旧版本生成的平铺包，避免被重复登记为归档。
 			return nil
 		}
 		abs, err := filepath.Abs(p)

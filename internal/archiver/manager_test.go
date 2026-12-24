@@ -134,13 +134,9 @@ func TestProbeAndArchiveEndToEnd(t *testing.T) {
 		t.Fatalf("zip layout unexpected: inbox=%v sent=%v mail1=%v names=%v", hasInboxDir, hasSentDir, mail1Found, names)
 	}
 
-	// flat package is generated asynchronously after success
-	flatDeadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(flatDeadline) && !fileExists(FlatZipPath(done.ZipPath)) {
-		time.Sleep(100 * time.Millisecond)
-	}
-	if !fileExists(FlatZipPath(done.ZipPath)) {
-		t.Fatal("flat zip was not generated")
+	// flat packages are no longer generated after success
+	if flats, _ := filepath.Glob(filepath.Join(filepath.Dir(done.ZipPath), "*_平铺.zip")); len(flats) > 0 {
+		t.Fatalf("unexpected flat packages: %v", flats)
 	}
 	// search index is generated asynchronously after success
 	idxDeadline := time.Now().Add(8 * time.Second)

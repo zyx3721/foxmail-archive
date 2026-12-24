@@ -817,13 +817,6 @@ func (s *Server) handleArchive(w http.ResponseWriter, r *http.Request, segs []st
 						s.fail(w, 404, "no_zip", "任务还没有生成归档包")
 						return
 					}
-				case "flat":
-					p, err := s.d.Archiver.BuildFlatForTask(id)
-					if err != nil {
-						s.failErr(w, 400, err)
-						return
-					}
-					target = p
 				case "foxmail":
 					p, err := s.d.Archiver.BuildFoxmailPackage([]string{id})
 					if err != nil {
@@ -877,13 +870,6 @@ func (s *Server) handleArchive(w http.ResponseWriter, r *http.Request, segs []st
 				return
 			}
 			s.ok(w, t)
-		case "flat":
-			p, err := s.d.Archiver.BuildFlatForTask(id)
-			if err != nil {
-				s.failErr(w, 400, err)
-				return
-			}
-			s.ok(w, map[string]any{"path": p})
 		case "reveal":
 			t, err := s.d.Store.GetTask(id)
 			if err != nil || t == nil {
