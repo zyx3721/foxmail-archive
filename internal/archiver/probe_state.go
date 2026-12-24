@@ -3,6 +3,7 @@ package archiver
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,6 +118,28 @@ func (m *Manager) ProbeSnapshot() *ProbeState {
 	m.probeMu.Lock()
 	defer m.probeMu.Unlock()
 	return cloneProbeState(m.probeState)
+}
+
+// ClearProbe removes the persisted preflight result; a running probe cannot be cleared.
+func (m *Manager) ClearProbe() error {
+	if m == nil {
+		return nil
+	}
+	m.probeMu.Lock()
+	if m.probeState != nil && m.probeState.Status == ProbeStatusRunning {
+		m.probeMu.Unlock()
+		return errors.New("预检正在进行中，请等待完成后再删除")
+	}
+	m.probeState = &ProbeState{Status: ProbeStatusIdle}
+	if path := m.probeStatePath(); path != "" {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			m.probeMu.Unlock()
+			return fmt.Errorf("删除预检记录失败：%w", err)
+		}
+	}
+	m.probeMu.Unlock()
+	m.emit("probe-updated")
+	return nil
 }
 
 // StartProbe validates the request and runs the preflight asynchronously.

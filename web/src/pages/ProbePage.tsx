@@ -26,7 +26,7 @@ function ProbeFolderTable({
             <th className="px-3 py-2 text-right font-medium">邮件数</th>
             <th className="px-3 py-2 text-right font-medium">体积</th>
             <th className="px-3 py-2 text-right font-medium">预计耗时</th>
-            <th className="px-3 py-2 font-medium">最早邮件</th>
+            <th className="px-3 py-2 text-right font-medium">最早邮件</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -51,10 +51,20 @@ function ProbeFolderTable({
               <td className="px-3 py-2 font-medium text-fg">{f.display}</td>
               <td className="px-3 py-2 text-right tabular-nums">{f.mails.toLocaleString()}</td>
               <td className="px-3 py-2 text-right tabular-nums">{fmtSize(f.size)}</td>
-              <td className="px-3 py-2 text-right tabular-nums text-fg-muted">
+              <td
+                className={
+                  'px-3 py-2 text-right tabular-nums ' + (f.size > 0 ? 'text-fg' : 'text-fg-muted')
+                }
+              >
                 {f.size > 0 ? fmtDuration(f.size / (avgBps || 1.2 * 1024 * 1024)) : '-'}
               </td>
-              <td className="px-3 py-2 text-fg-muted">{f.oldest || '-'}</td>
+              <td
+                className={
+                  'px-3 py-2 text-right tabular-nums ' + (f.oldest ? 'text-fg' : 'text-fg-muted')
+                }
+              >
+                {f.oldest || '-'}
+              </td>
             </tr>
           ))}
         </tbody>
@@ -111,6 +121,18 @@ export default function ProbePage({
       qc.setQueryData(['probeState'], st);
       qc.invalidateQueries({ queryKey: ['probeState'] });
       toast('已开始预检，可切换到其他页面，完成后结果会保留', 'info');
+    },
+    onError: (e: Error) => toast(e.message, 'err'),
+  });
+
+  const clearMut = useMutation({
+    mutationFn: () => api<ProbeState>('/probe/state', { method: 'DELETE' }),
+    onSuccess: st => {
+      qc.setQueryData(['probeState'], st);
+      qc.invalidateQueries({ queryKey: ['probeState'] });
+      setSelected(new Set());
+      setPassword('');
+      toast('已删除预检记录', 'ok');
     },
     onError: (e: Error) => toast(e.message, 'err'),
   });
@@ -272,7 +294,19 @@ export default function ProbePage({
               预检失败 · <span className="font-mono">{state.mailbox}</span>
             </span>
           }
-          extra={<Badge tone="red">失败</Badge>}
+          extra={
+            <div className="flex items-center gap-2">
+              <Badge tone="red">失败</Badge>
+              <Button
+                size="sm"
+                variant="softDanger"
+                disabled={clearMut.isPending}
+                onClick={() => clearMut.mutate()}
+              >
+                {clearMut.isPending ? '删除中…' : '删除预检'}
+              </Button>
+            </div>
+          }
         >
           <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs leading-relaxed text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300">
             {state.error || '预检失败'}
@@ -299,10 +333,18 @@ export default function ProbePage({
             </span>
           }
           extra={
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
               <Badge tone="blue">{result.total_mails} 封</Badge>
               <Badge tone="slate">{fmtSize(result.total_size)}</Badge>
               <Badge tone="purple">{result.workers} 条连接并行</Badge>
+              <Button
+                size="sm"
+                variant="softDanger"
+                disabled={clearMut.isPending}
+                onClick={() => clearMut.mutate()}
+              >
+                {clearMut.isPending ? '删除中…' : '删除预检'}
+              </Button>
             </div>
           }
         >
@@ -319,11 +361,13 @@ export default function ProbePage({
               {picked.size > 0 && (
                 <span className="ml-2 text-fg-muted">
                   · 预计耗时 约{' '}
-                  {fmtDuration(
-                    result.est_seconds > 0 && picked.size === result.total_size
-                      ? result.est_seconds
-                      : picked.size / (result.avg_bps || 1.2 * 1024 * 1024)
-                  )}
+                  <b className="font-semibold">
+                    {fmtDuration(
+                      result.est_seconds > 0 && picked.size === result.total_size
+                        ? result.est_seconds
+                        : picked.size / (result.avg_bps || 1.2 * 1024 * 1024)
+                    )}
+                  </b>
                 </span>
               )}
             </div>

@@ -356,11 +356,18 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleProbe(w http.ResponseWriter, r *http.Request, segs []string) {
 	if len(segs) == 1 && segs[0] == "state" {
-		if r.Method != http.MethodGet {
+		switch r.Method {
+		case http.MethodGet:
+			s.ok(w, s.d.Archiver.ProbeSnapshot())
+		case http.MethodDelete:
+			if err := s.d.Archiver.ClearProbe(); err != nil {
+				s.failErr(w, 400, err)
+				return
+			}
+			s.ok(w, s.d.Archiver.ProbeSnapshot())
+		default:
 			s.fail(w, 405, "method_not_allowed", "方法不允许")
-			return
 		}
-		s.ok(w, s.d.Archiver.ProbeSnapshot())
 		return
 	}
 	if len(segs) != 0 {

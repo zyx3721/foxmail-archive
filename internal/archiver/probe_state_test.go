@@ -63,4 +63,21 @@ func TestProbeStatePersistsAndMarksInterrupted(t *testing.T) {
 	if snap.Status != ProbeStatusSuccess || snap.Result == nil || snap.Result.TotalMails != 2 {
 		t.Fatalf("successful probe result should persist: %+v", snap)
 	}
+
+	if err := m3.ClearProbe(); err != nil {
+		t.Fatalf("clear probe: %v", err)
+	}
+	if got := m3.ProbeSnapshot(); got.Status != ProbeStatusIdle || got.Result != nil {
+		t.Fatalf("cleared probe should be idle: %+v", got)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "probe_state.json")); !os.IsNotExist(err) {
+		t.Fatalf("probe_state.json should be removed, err=%v", err)
+	}
+
+	m3.probeMu.Lock()
+	m3.probeState = &ProbeState{Status: ProbeStatusRunning}
+	m3.probeMu.Unlock()
+	if err := m3.ClearProbe(); err == nil || !strings.Contains(err.Error(), "正在进行") {
+		t.Fatalf("running probe should not be cleared, err=%v", err)
+	}
 }
