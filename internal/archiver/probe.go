@@ -28,9 +28,20 @@ type ProbeResult struct {
 	AvgBps     float64       `json:"avg_bps"`
 }
 
+type probeHooks struct {
+	onFolders      func(total, workers int)
+	onFolderStart  func(display string, mails int)
+	onMailProgress func(done, total int)
+	onFolderDone   func(res *ProbeResult, done, total int)
+}
+
 // Probe connects to the mailbox read-only and returns per-folder counts/sizes/oldest dates.
 // It never downloads message bodies.
 func (m *Manager) Probe(mailbox, password, host string, port int) (*ProbeResult, error) {
+	return m.probeRun(mailbox, password, host, port, nil)
+}
+
+func (m *Manager) probeRun(mailbox, password, host string, port int, hooks *probeHooks) (*ProbeResult, error) {
 	mailbox = strings.TrimSpace(mailbox)
 	if !mailboxRe.MatchString(mailbox) {
 		return nil, errors.New("邮箱格式不正确")
@@ -49,13 +60,18 @@ func (m *Manager) Probe(mailbox, password, host string, port int) (*ProbeResult,
 	if err != nil {
 		return nil, errors.New(friendlyLoginError(err))
 	}
-	defer conn.Close()
+	defer func() {
+		if conn != nil {
+			conn.Close()
+		}
+	}()
 	boxes, err := conn.List()
 	if err != nil {
 		return nil, errors.New("读取文件夹失败：" + err.Error())
 	}
 	imapclient.SortMailboxes(boxes)
-	res := &ProbeResult{Mailbox: mailbox, Host: host, Port: port, Workers: Workers(), Folders: []ProbeFolder{}}
+	type probeTarget struct{ raw, display string }
+	targets := make([]probeTarget, 0, len(boxes))
 	seen := map[string]bool{}
 	for _, b := range boxes {
 		if b.NoSelect() || strings.TrimSpace(b.Raw) == "" {
@@ -69,27 +85,53 @@ func (m *Manager) Probe(mailbox, password, host string, port int) (*ProbeResult,
 			disp = disp + " (" + b.Raw + ")"
 		}
 		seen[disp] = true
-		if _, err := conn.Select(b.Raw, true); err != nil {
+		targets = append(targets, probeTarget{raw: b.Raw, display: disp})
+	}
+	res := &ProbeResult{Mailbox: mailbox, Host: host, Port: port, Workers: Workers(), Folders: []ProbeFolder{}}
+	if hooks != nil && hooks.onFolders != nil {
+		hooks.onFolders(len(targets), res.Workers)
+	}
+	for idx, target := range targets {
+		if hooks != nil && hooks.onFolderStart != nil {
+			hooks.onFolderStart(target.display, 0)
+		}
+		if _, err := conn.Select(target.raw, true); err != nil {
 			// Retry once with a fresh connection for transient network failures.
 			if imapclient.IsNetError(err) {
 				conn.Close()
+				conn = nil
 				if nc, derr := dialLogin(host, port, mailbox, password, m.logger); derr == nil {
 					conn = nc
-					if _, err2 := conn.Select(b.Raw, true); err2 == nil {
+					if _, err2 := conn.Select(target.raw, true); err2 == nil {
 						err = nil
 					}
+				} else {
+					err = derr
 				}
 			}
 			if err != nil {
-				res.Folders = append(res.Folders, ProbeFolder{Raw: b.Raw, Display: disp, Mails: 0, Size: 0})
+				if conn == nil {
+					return nil, errors.New("重新连接邮箱失败：" + err.Error())
+				}
+				res.Folders = append(res.Folders, ProbeFolder{Raw: target.raw, Display: target.display, Mails: 0, Size: 0})
+				if hooks != nil && hooks.onFolderDone != nil {
+					hooks.onFolderDone(res, idx+1, len(targets))
+				}
 				continue
 			}
 		}
 		uids, err := conn.UidSearchAll()
 		if err != nil {
-			return nil, errors.New("读取文件夹 " + disp + " 失败：" + err.Error())
+			return nil, errors.New("读取文件夹 " + target.display + " 失败：" + err.Error())
 		}
-		infos, err := conn.UidFetchInfo(uids)
+		if hooks != nil && hooks.onFolderStart != nil {
+			hooks.onFolderStart(target.display, len(uids))
+		}
+		infos, err := conn.UidFetchInfoProgress(uids, func(done, total int) {
+			if hooks != nil && hooks.onMailProgress != nil {
+				hooks.onMailProgress(done, total)
+			}
+		})
 		if err != nil {
 			return nil, errors.New("读取邮件大小失败：" + err.Error())
 		}
@@ -105,13 +147,16 @@ func (m *Manager) Probe(mailbox, password, host string, port int) (*ProbeResult,
 				}
 			}
 		}
-		pf := ProbeFolder{Raw: b.Raw, Display: disp, Mails: len(uids), Size: size}
+		pf := ProbeFolder{Raw: target.raw, Display: target.display, Mails: len(uids), Size: size}
 		if !oldest.IsZero() {
 			pf.Oldest = oldest.Format("2006-01-02")
 		}
 		res.Folders = append(res.Folders, pf)
 		res.TotalMails += pf.Mails
 		res.TotalSize += pf.Size
+		if hooks != nil && hooks.onFolderDone != nil {
+			hooks.onFolderDone(res, idx+1, len(targets))
+		}
 	}
 	avg := 0.0
 	if m.st != nil {

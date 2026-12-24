@@ -231,7 +231,7 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, segs []string) {
 	case "settings":
 		s.handleSettings(w, r)
 	case "probe":
-		s.handleProbe(w, r)
+		s.handleProbe(w, r, segs[1:])
 	case "search":
 		s.handleSearch(w, r)
 	case "events":
@@ -354,7 +354,19 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) handleProbe(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleProbe(w http.ResponseWriter, r *http.Request, segs []string) {
+	if len(segs) == 1 && segs[0] == "state" {
+		if r.Method != http.MethodGet {
+			s.fail(w, 405, "method_not_allowed", "方法不允许")
+			return
+		}
+		s.ok(w, s.d.Archiver.ProbeSnapshot())
+		return
+	}
+	if len(segs) != 0 {
+		s.fail(w, 404, "not_found", "接口不存在")
+		return
+	}
 	if r.Method != http.MethodPost {
 		s.fail(w, 405, "method_not_allowed", "方法不允许")
 		return
@@ -369,13 +381,13 @@ func (s *Server) handleProbe(w http.ResponseWriter, r *http.Request) {
 		s.failErr(w, 400, err)
 		return
 	}
-	res, err := s.d.Archiver.Probe(body.Mailbox, body.Password, body.Host, body.Port)
+	st, err := s.d.Archiver.StartProbe(body.Mailbox, body.Password, body.Host, body.Port)
 	body.Password = ""
 	if err != nil {
 		s.failErr(w, 400, err)
 		return
 	}
-	s.ok(w, res)
+	s.ok(w, st)
 }
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {

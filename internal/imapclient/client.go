@@ -515,6 +515,11 @@ var (
 
 // UidFetchInfo fetches RFC822.SIZE and INTERNALDATE for the given UIDs in chunks.
 func (c *Client) UidFetchInfo(uids []uint32) (map[uint32]SizeInfo, error) {
+	return c.UidFetchInfoProgress(uids, nil)
+}
+
+// UidFetchInfoProgress is UidFetchInfo with an optional progress callback after each chunk.
+func (c *Client) UidFetchInfoProgress(uids []uint32, onProgress func(done, total int)) (map[uint32]SizeInfo, error) {
 	out := map[uint32]SizeInfo{}
 	if len(uids) == 0 {
 		return out, nil
@@ -531,6 +536,9 @@ func (c *Client) UidFetchInfo(uids []uint32) (map[uint32]SizeInfo, error) {
 		}
 		for k, v := range part {
 			out[k] = v
+		}
+		if onProgress != nil {
+			onProgress(end, len(uids))
 		}
 	}
 	return out, nil

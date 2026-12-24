@@ -262,6 +262,10 @@ function AppInner() {
       qc.invalidateQueries({ queryKey: ['collectStatus'] });
       return;
     }
+    if (type === 'probe-updated') {
+      qc.invalidateQueries({ queryKey: ['probeState'] });
+      return;
+    }
     if (type === 'vault-changed') {
       qc.invalidateQueries({ queryKey: ['vaultState'] });
       qc.invalidateQueries({ queryKey: ['overview'] });

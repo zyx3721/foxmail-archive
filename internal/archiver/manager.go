@@ -130,6 +130,9 @@ type Manager struct {
 
 	shuttingDown bool
 	taskWG       sync.WaitGroup
+
+	probeMu    sync.Mutex
+	probeState *ProbeState
 }
 
 func NewManager(cfg *config.Config, st *store.Store, idx *store.SearchIndex, logger *logx.Logger) *Manager {
@@ -138,6 +141,7 @@ func NewManager(cfg *config.Config, st *store.Store, idx *store.SearchIndex, log
 		queue: make(chan string, 1024),
 		pw:    map[string]string{}, ctrls: map[string]*control{}, queued: map[string]bool{},
 	}
+	m.loadProbeState()
 	go m.worker()
 	return m
 }

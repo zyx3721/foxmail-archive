@@ -128,6 +128,23 @@ export interface ProbeResult {
   avg_bps: number;
 }
 
+export interface ProbeState {
+  status: 'idle' | 'running' | 'success' | 'fail' | string;
+  mailbox: string;
+  host: string;
+  port: number;
+  started_at?: string;
+  updated_at?: string;
+  finished_at?: string;
+  error?: string;
+  folders_total: number;
+  folders_done: number;
+  current_folder?: string;
+  folder_mails_done: number;
+  folder_mails_total: number;
+  result?: ProbeResult | null;
+}
+
 export interface ArchiveStats {
   completed_tasks: number;
   total_tasks: number;
