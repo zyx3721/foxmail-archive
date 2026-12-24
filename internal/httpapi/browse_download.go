@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"archive/zip"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -105,8 +106,12 @@ func (s *Server) handleBrowseDownload(w http.ResponseWriter, r *http.Request) {
 		Items   []browseDownloadItem `json:"items"`
 		DestDir string               `json:"dest_dir"`
 	}
-	if err := decodeBodyLimit(r, &body, 64*1024*1024); err != nil {
-		s.failErr(w, 400, err)
+	if r.Body == nil {
+		s.fail(w, 400, "empty_body", "请求体为空")
+		return
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		s.failErr(w, 400, fmt.Errorf("请求 JSON 格式不正确：%w", err))
 		return
 	}
 	if len(body.Items) == 0 {

@@ -4,18 +4,18 @@ package foxmailenv
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
-	"unicode/utf16"
+	"unsafe"
 
 	"golang.org/x/sys/windows/registry"
 )
@@ -454,143 +454,114 @@ func OpenBrowser(url string) error {
 	return cmd.Start()
 }
 
-func encodePowerShellCommand(script string) string {
-	units := utf16.Encode([]rune(script))
-	b := make([]byte, len(units)*2)
-	for i, u := range units {
-		b[i*2] = byte(u)
-		b[i*2+1] = byte(u >> 8)
+type comGUID struct {
+	Data1 uint32
+	Data2 uint16
+	Data3 uint16
+	Data4 [8]byte
+}
+
+var (
+	clsidFileOpenDialog = comGUID{0xDC1C5A9C, 0xE88A, 0x4DDE, [8]byte{0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7}}
+	iidIFileDialog      = comGUID{0x42F85136, 0xDB7E, 0x439C, [8]byte{0x85, 0xF1, 0xE4, 0x07, 0x5D, 0x13, 0x5F, 0xC8}}
+)
+
+const (
+	coInitApartmentThreaded = 0x2
+	clsctxInprocServer      = 0x1
+	fosNoChangeDir          = 0x8
+	fosPickFolders          = 0x20
+	fosForceFileSystem      = 0x40
+	fosPathMustExist        = 0x800
+	sigdnFileSysPath        = 0x80058000
+	hrCancelled             = int32(-2147023673) // 0x800704C7
+)
+
+func utf16PtrToString(p *uint16) string {
+	if p == nil {
+		return ""
 	}
-	return base64.StdEncoding.EncodeToString(b)
+	var buf []uint16
+	for ptr := p; *ptr != 0; ptr = (*uint16)(unsafe.Add(unsafe.Pointer(ptr), 2)) {
+		buf = append(buf, *ptr)
+	}
+	return syscall.UTF16ToString(buf)
 }
 
-// modernFolderPickerScript uses the Vista+ IFileOpenDialog common item dialog
-// (Explorer-style picker) instead of the legacy tree-style FolderBrowserDialog.
-const modernFolderPickerScript = `$ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$src = @'
-using System;
-using System.Runtime.InteropServices;
-
-public static class ModernFolderPicker
-{
-    [DllImport("kernel32.dll")]
-    private static extern ushort GetUserDefaultUILanguage();
-
-    [DllImport("kernel32.dll")]
-    private static extern ushort SetThreadUILanguage(ushort langId);
-
-    [ComImport, Guid("DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7")]
-    private class FileOpenDialog
-    {
-    }
-
-    [ComImport, Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IShellItem
-    {
-        void BindToHandler(IntPtr pbc, ref Guid bhid, ref Guid riid, out IntPtr ppv);
-        void GetParent(out IShellItem ppsi);
-        void GetDisplayName(uint sigdnName, [MarshalAs(UnmanagedType.LPWStr)] out string ppszName);
-        void GetAttributes(uint sfgaoMask, out uint psfgaoAttribs);
-        void Compare(IShellItem psi, uint hint, out int piOrder);
-    }
-
-    [ComImport, Guid("42f85136-db7e-439c-85f1-e4075d135fc8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IFileOpenDialog
-    {
-        [PreserveSig] int Show(IntPtr parent);
-        void SetFileTypes(uint cFileTypes, IntPtr rgFilterSpec);
-        void SetFileTypeIndex(uint iFileType);
-        void GetFileTypeIndex(out uint piFileType);
-        void Advise(IntPtr pfde, out uint pdwCookie);
-        void Unadvise(uint dwCookie);
-        void SetOptions(uint fos);
-        void GetOptions(out uint pfos);
-        void SetDefaultFolder(IShellItem psi);
-        void SetFolder(IShellItem psi);
-        void GetFolder(out IShellItem ppsi);
-        void GetCurrentSelection(out IShellItem ppsi);
-        void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string pszName);
-        void GetFileName([MarshalAs(UnmanagedType.LPWStr)] out string pszName);
-        void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string pszTitle);
-        void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string pszText);
-        void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string pszLabel);
-        void GetResult(out IShellItem ppsi);
-        void AddPlace(IShellItem psi, int fdap);
-        void SetDefaultExtension([MarshalAs(UnmanagedType.LPWStr)] string pszDefaultExtension);
-        void Close(int hr);
-        void SetClientGuid(ref Guid guid);
-        void ClearClientData();
-        void SetFilter(IntPtr pFilter);
-        void GetResults(out IntPtr ppenum);
-        void GetSelectedItems(out IntPtr ppsai);
-    }
-
-    public static string Pick(string title)
-    {
-        const uint FOS_NOCHANGEDIR = 0x8;
-        const uint FOS_PICKFOLDERS = 0x20;
-        const uint FOS_FORCEFILESYSTEM = 0x40;
-        const uint FOS_PATHMUSTEXIST = 0x800;
-        const uint SIGDN_FILESYSPATH = 0x80058000;
-        const int ERROR_CANCELLED = unchecked((int)0x800704C7);
-
-        // PowerShell's thread UI language can default to en-US; align it with the user's UI language.
-        ushort uiLang = GetUserDefaultUILanguage();
-        if (uiLang != 0) SetThreadUILanguage(uiLang);
-
-        IFileOpenDialog dialog = (IFileOpenDialog)new FileOpenDialog();
-        try
-        {
-            uint options;
-            dialog.GetOptions(out options);
-            options |= FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR;
-            dialog.SetOptions(options);
-            if (!string.IsNullOrEmpty(title)) dialog.SetTitle(title);
-            int hr = dialog.Show(IntPtr.Zero);
-            if (hr == ERROR_CANCELLED) return null;
-            if (hr != 0) Marshal.ThrowExceptionForHR(hr);
-            IShellItem item;
-            dialog.GetResult(out item);
-            string path;
-            item.GetDisplayName(SIGDN_FILESYSPATH, out path);
-            return path;
-        }
-        finally
-        {
-            Marshal.ReleaseComObject(dialog);
-        }
-    }
+func ptrFromUintptr(p uintptr) unsafe.Pointer {
+	return *(*unsafe.Pointer)(unsafe.Pointer(&p))
 }
-'@
-Add-Type -TypeDefinition $src -Language CSharp
-$title = $env:FOXMAIL_PICK_TITLE
-[Console]::Out.Write([ModernFolderPicker]::Pick($title))
-`
 
-// PickFolder opens the modern Windows folder picker and returns the selected directory.
+func comCall(ptr uintptr, slot int, args ...uintptr) uintptr {
+	vtbl := *(*uintptr)(ptrFromUintptr(ptr))
+	fn := *(*uintptr)(unsafe.Add(ptrFromUintptr(vtbl), uintptr(slot)*unsafe.Sizeof(uintptr(0))))
+	callArgs := make([]uintptr, 0, len(args)+1)
+	callArgs = append(callArgs, ptr)
+	callArgs = append(callArgs, args...)
+	r, _, _ := syscall.SyscallN(fn, callArgs...)
+	return r
+}
+
+// PickFolder opens the modern Windows IFileOpenDialog folder picker natively
+// (Vista+, compatible with Windows 7 SP1) without launching PowerShell.
 func PickFolder(title string) (string, error) {
-	exe := powershellPath()
-	if exe == "" {
-		return "", fmt.Errorf("找不到 PowerShell，无法打开文件夹选择框")
-	}
 	title = strings.TrimSpace(title)
 	if title == "" {
 		title = "选择文件夹"
 	}
 	pickFolderMu.Lock()
 	defer pickFolderMu.Unlock()
-	cmd := exec.Command(exe, "-STA", "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", encodePowerShellCommand(modernFolderPickerScript))
-	cmd.Env = append(os.Environ(), "FOXMAIL_PICK_TITLE="+title)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	out, err := cmd.Output()
-	if err != nil {
-		if ee, ok := err.(*exec.ExitError); ok && strings.TrimSpace(string(ee.Stderr)) != "" {
-			return "", fmt.Errorf("选择文件夹失败：%s", strings.TrimSpace(string(ee.Stderr)))
-		}
-		return "", fmt.Errorf("选择文件夹失败：%w", err)
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	ole32 := syscall.NewLazyDLL("ole32.dll")
+	hr, _, _ := ole32.NewProc("CoInitializeEx").Call(0, coInitApartmentThreaded)
+	if int32(hr) < 0 {
+		return "", fmt.Errorf("初始化 COM 失败：0x%08X", uint32(hr))
 	}
-	dir := strings.TrimSpace(string(out))
+	defer ole32.NewProc("CoUninitialize").Call()
+
+	var dialog uintptr
+	hr, _, _ = ole32.NewProc("CoCreateInstance").Call(
+		uintptr(unsafe.Pointer(&clsidFileOpenDialog)), 0, clsctxInprocServer,
+		uintptr(unsafe.Pointer(&iidIFileDialog)), uintptr(unsafe.Pointer(&dialog)),
+	)
+	if int32(hr) < 0 || dialog == 0 {
+		return "", fmt.Errorf("创建文件夹选择框失败：0x%08X", uint32(hr))
+	}
+	defer comCall(dialog, 2) // Release
+
+	var options uint32
+	comCall(dialog, 10, uintptr(unsafe.Pointer(&options))) // GetOptions
+	options |= fosPickFolders | fosForceFileSystem | fosPathMustExist | fosNoChangeDir
+	comCall(dialog, 9, uintptr(options)) // SetOptions
+
+	titlePtr, err := syscall.UTF16PtrFromString(title)
+	if err != nil {
+		return "", fmt.Errorf("文件夹选择框标题无效：%w", err)
+	}
+	comCall(dialog, 17, uintptr(unsafe.Pointer(titlePtr))) // SetTitle
+	runtime.KeepAlive(titlePtr)
+
+	if hres := int32(comCall(dialog, 3, 0)); hres < 0 {
+		if hres == hrCancelled {
+			return "", ErrPickFolderCancelled
+		}
+		return "", fmt.Errorf("选择文件夹失败：0x%08X", uint32(hres))
+	}
+
+	var item uintptr
+	if hres := int32(comCall(dialog, 20, uintptr(unsafe.Pointer(&item)))); hres < 0 || item == 0 {
+		return "", fmt.Errorf("获取所选文件夹失败：0x%08X", uint32(hres))
+	}
+	defer comCall(item, 2) // Release
+
+	var namePtr uintptr
+	if hres := int32(comCall(item, 5, sigdnFileSysPath, uintptr(unsafe.Pointer(&namePtr)))); hres < 0 || namePtr == 0 {
+		return "", fmt.Errorf("读取所选文件夹路径失败：0x%08X", uint32(hres))
+	}
+	defer ole32.NewProc("CoTaskMemFree").Call(namePtr)
+	dir := strings.TrimSpace(utf16PtrToString((*uint16)(ptrFromUintptr(namePtr))))
 	if dir == "" {
 		return "", ErrPickFolderCancelled
 	}
