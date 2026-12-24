@@ -452,4 +452,38 @@ func OpenBrowser(url string) error {
 	return cmd.Start()
 }
 
+// PickFolder opens the native Windows folder picker and returns the selected directory.
+func PickFolder(title string) (string, error) {
+	exe := powershellPath()
+	if exe == "" {
+		return "", fmt.Errorf("找不到 PowerShell，无法打开文件夹选择框")
+	}
+	title = strings.TrimSpace(title)
+	if title == "" {
+		title = "选择文件夹"
+	}
+	pickFolderMu.Lock()
+	defer pickFolderMu.Unlock()
+	script := `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ` +
+		`Add-Type -AssemblyName System.Windows.Forms; ` +
+		`$d = New-Object System.Windows.Forms.FolderBrowserDialog; ` +
+		`$d.Description = '` + strings.ReplaceAll(title, "'", "''") + `'; ` +
+		`$d.ShowNewFolderButton = $true; ` +
+		`if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.SelectedPath) }`
+	cmd := exec.Command(exe, "-STA", "-NoProfile", "-WindowStyle", "Hidden", "-Command", script)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	out, err := cmd.Output()
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok && strings.TrimSpace(string(ee.Stderr)) != "" {
+			return "", fmt.Errorf("选择文件夹失败：%s", strings.TrimSpace(string(ee.Stderr)))
+		}
+		return "", fmt.Errorf("选择文件夹失败：%w", err)
+	}
+	dir := strings.TrimSpace(string(out))
+	if dir == "" {
+		return "", ErrPickFolderCancelled
+	}
+	return dir, nil
+}
+
 var _ = strconv.Itoa

@@ -9,9 +9,11 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"foxmail-archive/internal/foxmailenv"
 	"foxmail-archive/internal/mailparse"
 	"foxmail-archive/internal/store"
 )
@@ -30,10 +32,46 @@ type resolvedMailEntry struct {
 	rel  string
 }
 
-// handleBrowseDownload streams selected search-result mails as one zip download.
+// handleBrowsePickFolder opens the native folder picker on the host machine.
+func (s *Server) handleBrowsePickFolder(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Title string `json:"title"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		s.failErr(w, 400, err)
+		return
+	}
+	title := strings.TrimSpace(body.Title)
+	if title == "" {
+		title = "选择邮件下载文件夹"
+	}
+	dir, err := foxmailenv.PickFolder(title)
+	if err != nil {
+		if errors.Is(err, foxmailenv.ErrPickFolderCancelled) {
+			s.ok(w, map[string]any{"path": "", "canceled": true})
+			return
+		}
+		s.failErr(w, 400, err)
+		return
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		s.failErr(w, 400, fmt.Errorf("文件夹路径不正确：%w", err))
+		return
+	}
+	if st, err := os.Stat(abs); err != nil || !st.IsDir() {
+		s.fail(w, 400, "bad_dir", "所选路径不是可用文件夹："+abs)
+		return
+	}
+	s.ok(w, map[string]any{"path": abs, "canceled": false})
+}
+
+// handleBrowseDownload saves selected search-result mails either directly into dest_dir
+// as .eml files or, when dest_dir is omitted, streams them as one zip download.
 func (s *Server) handleBrowseDownload(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Items []browseDownloadItem `json:"items"`
+		Items   []browseDownloadItem `json:"items"`
+		DestDir string               `json:"dest_dir"`
 	}
 	if err := decodeBody(r, &body); err != nil {
 		s.failErr(w, 400, err)
@@ -64,6 +102,20 @@ func (s *Server) handleBrowseDownload(w http.ResponseWriter, r *http.Request) {
 		}
 		seen[key] = true
 		items = append(items, it)
+	}
+
+	destDir := strings.TrimSpace(body.DestDir)
+	if destDir != "" {
+		abs, err := filepath.Abs(destDir)
+		if err != nil {
+			s.failErr(w, 400, fmt.Errorf("下载目录不正确：%w", err))
+			return
+		}
+		if st, err := os.Stat(abs); err != nil || !st.IsDir() {
+			s.fail(w, 400, "bad_dir", "下载目录不存在或不是文件夹："+abs)
+			return
+		}
+		destDir = abs
 	}
 
 	readers := map[string]*zip.ReadCloser{}
@@ -116,6 +168,74 @@ func (s *Server) handleBrowseDownload(w http.ResponseWriter, r *http.Request) {
 		resolved = append(resolved, resolvedMailEntry{task: task, file: file, rel: rel})
 	}
 
+	if destDir != "" {
+		s.saveResolvedMailsToDir(w, destDir, resolved)
+		return
+	}
+	s.streamResolvedMailsAsZip(w, resolved)
+}
+
+func uniqueDirFileName(base, dir string, used map[string]bool) string {
+	base = strings.TrimSpace(base)
+	if base == "" || base == "." || base == "/" {
+		base = "未命名.eml"
+	}
+	ext := path.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	candidate := base
+	for n := 2; ; n++ {
+		key := strings.ToLower(candidate)
+		if !used[key] {
+			if _, err := os.Stat(filepath.Join(dir, candidate)); err != nil {
+				used[key] = true
+				return candidate
+			}
+		}
+		candidate = fmt.Sprintf("%s(%d)%s", stem, n, ext)
+	}
+}
+
+func (s *Server) saveResolvedMailsToDir(w http.ResponseWriter, destDir string, resolved []resolvedMailEntry) {
+	used := map[string]bool{}
+	for _, e := range resolved {
+		base := path.Base(strings.ReplaceAll(e.rel, "\\", "/"))
+		outName := uniqueDirFileName(base, destDir, used)
+		target := filepath.Join(destDir, outName)
+
+		rc, err := e.file.Open()
+		if err != nil {
+			s.fail(w, 500, "save_failed", fmt.Sprintf("读取邮件失败：%v", err))
+			return
+		}
+		tmp, err := os.CreateTemp(destDir, ".mail-export-*.part")
+		if err != nil {
+			_ = rc.Close()
+			s.fail(w, 500, "save_failed", fmt.Sprintf("写入下载目录失败：%v", err))
+			return
+		}
+		tmpName := tmp.Name()
+		_, copyErr := io.Copy(tmp, rc)
+		closeErr := tmp.Close()
+		_ = rc.Close()
+		if copyErr != nil || closeErr != nil {
+			_ = os.Remove(tmpName)
+			msg := copyErr
+			if msg == nil {
+				msg = closeErr
+			}
+			s.fail(w, 500, "save_failed", fmt.Sprintf("写入邮件失败：%v", msg))
+			return
+		}
+		if err := os.Rename(tmpName, target); err != nil {
+			_ = os.Remove(tmpName)
+			s.fail(w, 500, "save_failed", fmt.Sprintf("保存邮件失败：%v", err))
+			return
+		}
+	}
+	s.ok(w, map[string]any{"saved": len(resolved), "dir": destDir})
+}
+
+func (s *Server) streamResolvedMailsAsZip(w http.ResponseWriter, resolved []resolvedMailEntry) {
 	used := map[string]bool{}
 	outNames := make([]string, len(resolved))
 	for i, e := range resolved {

@@ -96,6 +96,75 @@ func TestBrowseDownloadSelectedMails(t *testing.T) {
 	}
 }
 
+func TestBrowseDownloadToFolderDirectly(t *testing.T) {
+	dir := t.TempDir()
+	zipPath := filepath.Join(dir, "archive.zip")
+	writeTestArchive(t, zipPath, map[string]string{
+		"001_收件箱/00001_a.eml": "first mail",
+		"002_已发送/00002_b.eml": "second mail",
+	})
+	st, err := store.Open(filepath.Join(dir, "tasks.db"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.CreateTask(&store.Task{
+		ID: "t1", Mailbox: "a@b.com", Status: store.StatusSuccess, ZipPath: zipPath,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(dir, "downloads")
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dest, "00001_a.eml"), []byte("old file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := New(Deps{Cfg: &config.Config{Host: "127.0.0.1"}, Store: st})
+	payload, _ := json.Marshal(map[string]any{
+		"dest_dir": dest,
+		"items": []map[string]string{
+			{"task_id": "t1", "folder": "收件箱", "name": "001_收件箱/00001_a.eml"},
+			{"task_id": "t1", "folder": "已发送", "name": "00002_b.eml"},
+		},
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/browse/download", bytes.NewReader(payload))
+	req.Host = "127.0.0.1:8765"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Foxmail-Archive", "1")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Saved int    `json:"saved"`
+			Dir   string `json:"dir"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v body=%s", err, rec.Body.String())
+	}
+	if !resp.OK || resp.Data.Saved != 2 || resp.Data.Dir != dest {
+		t.Fatalf("unexpected response: %+v body=%s", resp, rec.Body.String())
+	}
+	if data, err := os.ReadFile(filepath.Join(dest, "00001_a.eml")); err != nil || string(data) != "old file" {
+		t.Fatalf("existing file should not be overwritten: err=%v data=%q", err, string(data))
+	}
+	if data, err := os.ReadFile(filepath.Join(dest, "00001_a(2).eml")); err != nil || string(data) != "first mail" {
+		t.Fatalf("collision file missing/wrong: err=%v data=%q", err, string(data))
+	}
+	if data, err := os.ReadFile(filepath.Join(dest, "00002_b.eml")); err != nil || string(data) != "second mail" {
+		t.Fatalf("second file missing/wrong: err=%v data=%q", err, string(data))
+	}
+	entries, _ := os.ReadDir(dest)
+	if len(entries) != 3 {
+		t.Fatalf("unexpected files in dest: %v", entries)
+	}
+}
+
 func TestBrowseDownloadRejectsEmptySelection(t *testing.T) {
 	h := New(Deps{Cfg: &config.Config{Host: "127.0.0.1"}})
 	req := httptest.NewRequest(http.MethodPost, "/api/browse/download", strings.NewReader(`{"items":[]}`))

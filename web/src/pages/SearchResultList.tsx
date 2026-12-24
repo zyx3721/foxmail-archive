@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { apiDownload, fmtSize, SearchItem } from '../api';
+import { api, fmtSize, SearchItem } from '../api';
 import { Badge, Button, HighlightText, useToast } from '../ui';
 
 function itemKey(it: SearchItem): string {
@@ -21,7 +21,7 @@ export interface SearchResultListProps {
   maxHeightClass?: string;
 }
 
-/** 搜索结果列表：支持逐封勾选、全选本页、跨页保留选择并批量打包下载 .eml。 */
+/** 搜索结果列表：支持逐封勾选、全选本页、跨页保留选择并批量保存 .eml 到所选文件夹。 */
 export default function SearchResultList({
   items,
   resetKey,
@@ -36,6 +36,7 @@ export default function SearchResultList({
 }: SearchResultListProps) {
   const { toast } = useToast();
   const [selected, setSelected] = useState<Map<string, SearchItem>>(new Map());
+  const [picking, setPicking] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const headRef = useRef<HTMLInputElement>(null);
 
@@ -70,25 +71,29 @@ export default function SearchResultList({
   };
 
   const downloadSelected = async () => {
-    if (selected.size === 0 || downloading) return;
-    setDownloading(true);
-    const count = selected.size;
+    if (selected.size === 0 || picking || downloading) return;
+    setPicking(true);
     try {
-      await apiDownload(
-        '/browse/download',
-        {
+      const picked = await api<{ path: string; canceled: boolean }>('/browse/pick-folder', {
+        body: { title: '选择邮件下载文件夹' },
+      });
+      if (picked.canceled || !picked.path) return;
+      setDownloading(true);
+      const res = await api<{ saved: number; dir: string }>('/browse/download', {
+        body: {
           items: Array.from(selected.values()).map(it => ({
             task_id: it.task_id,
             folder: it.folder,
             name: it.name,
           })),
+          dest_dir: picked.path,
         },
-        `邮件导出_${count}封.zip`
-      );
-      toast(`已开始下载 ${count} 封邮件`, 'ok');
+      });
+      toast(`已保存 ${res.saved} 封邮件到 ${res.dir}`, 'ok');
     } catch (e) {
       toast((e as Error).message, 'err');
     } finally {
+      setPicking(false);
       setDownloading(false);
     }
   };
@@ -124,10 +129,10 @@ export default function SearchResultList({
         <Button
           size="sm"
           variant="primary"
-          disabled={selected.size === 0 || downloading}
+          disabled={selected.size === 0 || picking || downloading}
           onClick={downloadSelected}
         >
-          {downloading ? '打包中…' : `下载所选（${selected.size}）`}
+          {picking ? '选择文件夹…' : downloading ? '保存中…' : `下载所选（${selected.size}）`}
         </Button>
       </div>
       <div className={maxHeightClass + ' overflow-auto'}>

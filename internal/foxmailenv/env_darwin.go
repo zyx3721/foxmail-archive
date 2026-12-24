@@ -70,3 +70,34 @@ func Reveal(path string) error {
 func OpenBrowser(url string) error {
 	return exec.Command("open", url).Start()
 }
+
+// PickFolder opens the native macOS folder chooser and returns the selected directory.
+func PickFolder(title string) (string, error) {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		title = "选择文件夹"
+	}
+	escaped := strings.ReplaceAll(strings.ReplaceAll(title, `\`, `\\`), `"`, `\"`)
+	pickFolderMu.Lock()
+	defer pickFolderMu.Unlock()
+	script := `POSIX path of (choose folder with prompt "` + escaped + `")`
+	out, err := exec.Command("osascript", "-e", script).Output()
+	if err != nil {
+		msg := strings.ToLower(err.Error())
+		if ee, ok := err.(*exec.ExitError); ok {
+			msg += " " + strings.ToLower(string(ee.Stderr))
+		}
+		if strings.Contains(msg, "-128") || strings.Contains(msg, "user canceled") || strings.Contains(msg, "用户取消") {
+			return "", ErrPickFolderCancelled
+		}
+		return "", fmt.Errorf("选择文件夹失败：%w", err)
+	}
+	dir := strings.TrimSpace(string(out))
+	if dir == "" {
+		return "", ErrPickFolderCancelled
+	}
+	if len(dir) > 1 {
+		dir = strings.TrimRight(dir, "/")
+	}
+	return dir, nil
+}

@@ -32,59 +32,6 @@ export async function api<T>(path: string, opts?: { method?: string; body?: unkn
   return json.data as T;
 }
 
-function filenameFromDisposition(v: string): string {
-  if (!v) return '';
-  const star = /filename\*=UTF-8''([^;]+)/i.exec(v);
-  if (star) {
-    try {
-      return decodeURIComponent(star[1]);
-    } catch {
-      return star[1];
-    }
-  }
-  const plain = /filename="?([^";]+)"?/i.exec(v);
-  return plain ? plain[1] : '';
-}
-
-/** POST 下载二进制响应（如批量邮件 zip），自动解析服务端文件名并触发浏览器保存。 */
-export async function apiDownload(
-  path: string,
-  body: unknown,
-  fallbackName: string
-): Promise<void> {
-  let res: Response;
-  try {
-    res = await fetch('/api' + path, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Foxmail-Archive': '1' },
-      body: JSON.stringify(body),
-    });
-  } catch {
-    throw new Error('无法连接到本机服务，请确认程序窗口仍在运行');
-  }
-  if (!res.ok) {
-    let msg = `请求失败（HTTP ${res.status}）`;
-    try {
-      const json = await res.json();
-      if (json?.error?.message) msg = json.error.message;
-    } catch {
-      /* ignore non-JSON error body */
-    }
-    throw new Error(msg);
-  }
-  const blob = await res.blob();
-  const name =
-    filenameFromDisposition(res.headers.get('Content-Disposition') || '') || fallbackName;
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 export function qs(params: Record<string, string | number | undefined | null | string[]>): string {
   const sp = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {

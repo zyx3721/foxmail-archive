@@ -4,6 +4,7 @@ package foxmailenv
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -17,6 +18,11 @@ import (
 )
 
 const ListName = "FMStorage.list"
+
+// ErrPickFolderCancelled is returned when the user cancels the native folder picker.
+var ErrPickFolderCancelled = errors.New("已取消选择文件夹")
+
+var pickFolderMu sync.Mutex
 
 var (
 	IsWindows = runtime.GOOS == "windows"
