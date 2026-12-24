@@ -19,14 +19,14 @@ function ProbeFolderTable({
   return (
     <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700">
       <table className="w-full text-sm">
-        <thead className="bg-slate-50 dark:bg-slate-800/60 text-left text-xs text-fg-muted">
+        <thead className="bg-slate-50 dark:bg-slate-800/60 text-center text-xs text-fg-muted">
           <tr>
-            {interactive && <th className="w-10 px-3 py-2"></th>}
+            {interactive && <th className="w-10 px-3 py-2 text-center"></th>}
             <th className="px-3 py-2 font-medium">文件夹</th>
-            <th className="px-3 py-2 text-right font-medium">邮件数</th>
-            <th className="px-3 py-2 text-right font-medium">体积</th>
-            <th className="px-3 py-2 text-right font-medium">预计耗时</th>
-            <th className="px-3 py-2 text-right font-medium">最早邮件</th>
+            <th className="px-3 py-2 font-medium">邮件数</th>
+            <th className="px-3 py-2 font-medium">体积</th>
+            <th className="px-3 py-2 font-medium">预计耗时</th>
+            <th className="px-3 py-2 font-medium">最早邮件</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -38,7 +38,7 @@ function ProbeFolderTable({
               }
             >
               {interactive && (
-                <td className="px-3 py-2">
+                <td className="px-3 py-2 text-center">
                   <input
                     type="checkbox"
                     className="h-4 w-4 accent-blue-600"
@@ -48,19 +48,19 @@ function ProbeFolderTable({
                   />
                 </td>
               )}
-              <td className="px-3 py-2 font-medium text-fg">{f.display}</td>
-              <td className="px-3 py-2 text-right tabular-nums">{f.mails.toLocaleString()}</td>
-              <td className="px-3 py-2 text-right tabular-nums">{fmtSize(f.size)}</td>
+              <td className="px-3 py-2 text-center font-medium text-fg">{f.display}</td>
+              <td className="px-3 py-2 text-center tabular-nums">{f.mails.toLocaleString()}</td>
+              <td className="px-3 py-2 text-center tabular-nums">{fmtSize(f.size)}</td>
               <td
                 className={
-                  'px-3 py-2 text-right tabular-nums ' + (f.size > 0 ? 'text-fg' : 'text-fg-muted')
+                  'px-3 py-2 text-center tabular-nums ' + (f.size > 0 ? 'text-fg' : 'text-fg-muted')
                 }
               >
                 {f.size > 0 ? fmtDuration(f.size / (avgBps || 1.2 * 1024 * 1024)) : '-'}
               </td>
               <td
                 className={
-                  'px-3 py-2 text-right tabular-nums ' + (f.oldest ? 'text-fg' : 'text-fg-muted')
+                  'px-3 py-2 text-center tabular-nums ' + (f.oldest ? 'text-fg' : 'text-fg-muted')
                 }
               >
                 {f.oldest || '-'}
@@ -120,7 +120,7 @@ export default function ProbePage({
     onSuccess: st => {
       qc.setQueryData(['probeState'], st);
       qc.invalidateQueries({ queryKey: ['probeState'] });
-      toast('已开始预检，可切换到其他页面，完成后结果会保留', 'info');
+      toast('已开始预检，完成后结果会保留', 'info');
     },
     onError: (e: Error) => toast(e.message, 'err'),
   });
@@ -167,7 +167,7 @@ export default function ProbePage({
   const startArchive = () => {
     if (!result) return;
     if (!password.trim()) {
-      toast('密码不会保存，请重新输入邮箱密码 / 授权码后再开始归档', 'err');
+      toast('密码不会保存，请重新输入邮箱密码后再开始归档', 'err');
       return;
     }
     const avg = result.avg_bps > 0 ? result.avg_bps : 1.2 * 1024 * 1024;
@@ -360,7 +360,7 @@ export default function ProbePage({
               {picked.size > 0 && (
                 <span className="ml-2 text-fg-muted">
                   · 预计耗时 约{' '}
-                  <b className="font-semibold">
+                  <b className="font-semibold text-fg">
                     {fmtDuration(
                       result.est_seconds > 0 && picked.size === result.total_size
                         ? result.est_seconds

@@ -109,14 +109,17 @@ export default function RestoreDeletedArchivesModal({
                     </span>
                     <Badge tone="purple">{d.folder_count} 个文件夹</Badge>
                     <Badge tone="blue">{d.mail_count} 封</Badge>
-                    <Badge tone="slate">{fmtSize(d.total_size)}</Badge>
+                    <Badge tone="green">{fmtSize(d.total_size)}</Badge>
                     {d.missing && <Badge tone="red">zip 不存在</Badge>}
                   </span>
                   <span className="mt-1 block break-all font-mono text-[11px] text-fg-muted">
                     {d.zip_path}
                   </span>
                   <span className="mt-1 flex flex-wrap gap-x-3 text-[11px] text-fg-muted">
-                    <span>创建：{d.create_time || '-'}</span>
+                    {d.create_time && d.create_time !== d.start_time && (
+                      <span>创建：{d.create_time}</span>
+                    )}
+                    {d.start_time && <span>开始：{d.start_time}</span>}
                     {d.end_time && <span>结束：{d.end_time}</span>}
                     <span>删除：{d.deleted_at || '-'}</span>
                   </span>

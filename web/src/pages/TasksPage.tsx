@@ -106,6 +106,8 @@ export default function TasksPage({
   const [retryLogTask, setRetryLogTask] = useState<Task | null>(null);
   const [deleteTask, setDeleteTask] = useState<Task | null>(null);
   const [deleteFiles, setDeleteFiles] = useState(false);
+  const [deleteAllOpen, setDeleteAllOpen] = useState(false);
+  const [deleteAllFiles, setDeleteAllFiles] = useState(false);
   const [restoreOpen, setRestoreOpen] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [importTargets, setImportTargets] = useState<Task[] | null>(null);
@@ -281,6 +283,48 @@ export default function TasksPage({
       );
       setDeleteTask(null);
       deleteFoldersState();
+      invalidate();
+      qc.invalidateQueries({ queryKey: ['browseTasks'] });
+      qc.invalidateQueries({ queryKey: ['deletedArchives'] });
+    },
+    onError: (e: Error) => toast(e.message, 'err'),
+  });
+
+  const deleteAllMut = useMutation({
+    mutationFn: async () => {
+      const failures: string[] = [];
+      let removed = 0;
+      for (const t of selectedTasks) {
+        try {
+          await api(`/archive/tasks/${t.id}/delete`, {
+            method: 'POST',
+            body: { delete_files: deleteAllFiles },
+          });
+          removed++;
+        } catch (e) {
+          failures.push(`${t.mailbox}：${(e as Error).message}`);
+        }
+      }
+      return { removed, failures };
+    },
+    onSuccess: res => {
+      if (res.failures.length > 0) {
+        toast(
+          `已删除 ${res.removed} 条，${res.failures.length} 条失败：${res.failures[0]}`,
+          res.removed > 0 ? 'info' : 'err'
+        );
+      } else {
+        toast(
+          deleteAllFiles
+            ? `已删除所选 ${res.removed} 条记录及归档包`
+            : `已删除所选 ${res.removed} 条记录，归档包可在「恢复已删除归档」中找回`,
+          'ok'
+        );
+      }
+      setDeleteAllOpen(false);
+      setDeleteAllFiles(false);
+      setPicked(new Set());
+      setFoldersData({});
       invalidate();
       qc.invalidateQueries({ queryKey: ['browseTasks'] });
       qc.invalidateQueries({ queryKey: ['deletedArchives'] });
@@ -494,6 +538,7 @@ export default function TasksPage({
       <Tooltip content="生成 Foxmail 账号目录包（含 messages.db）；可下载 zip 或直接保存到备份库，之后通过「灌入 Foxmail」导入">
         <Button
           size="sm"
+          variant="softPurple"
           disabled={selectedIds.length === 0}
           onClick={() => openFoxmailPackage(selectedTasks)}
         >
@@ -615,6 +660,25 @@ export default function TasksPage({
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-end gap-2 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2 dark:border-slate-700 dark:bg-slate-800/40">
               {packageRestoreButtons}
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={selectedIds.length === 0 || importMut.isPending}
+                onClick={() => setImportTargets(selectedTasks)}
+              >
+                导入 Foxmail（{selectedIds.length}）
+              </Button>
+              <Button
+                size="sm"
+                variant="softDanger"
+                disabled={selectedIds.length === 0 || deleteAllMut.isPending}
+                onClick={() => {
+                  setDeleteAllFiles(false);
+                  setDeleteAllOpen(true);
+                }}
+              >
+                {deleteAllMut.isPending ? '删除中…' : `全部删除（${selectedIds.length}）`}
+              </Button>
             </div>
             <Empty
               text={
@@ -649,11 +713,22 @@ export default function TasksPage({
                 {packageRestoreButtons}
                 <Button
                   size="sm"
-                  variant="softSuccess"
+                  variant="primary"
                   disabled={selectedIds.length === 0 || importMut.isPending}
                   onClick={() => setImportTargets(selectedTasks)}
                 >
                   导入 Foxmail（{selectedIds.length}）
+                </Button>
+                <Button
+                  size="sm"
+                  variant="softDanger"
+                  disabled={selectedIds.length === 0 || deleteAllMut.isPending}
+                  onClick={() => {
+                    setDeleteAllFiles(false);
+                    setDeleteAllOpen(true);
+                  }}
+                >
+                  {deleteAllMut.isPending ? '删除中…' : `全部删除（${selectedIds.length}）`}
                 </Button>
               </div>
             </div>
@@ -743,9 +818,15 @@ export default function TasksPage({
                       </label>
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-sm font-semibold text-fg">
-                            {t.mailbox}
-                          </span>
+                          <Tooltip
+                            content={t.zip_path || t.archive_dir}
+                            align="start"
+                            fluid
+                          >
+                            <span className="cursor-help font-mono text-sm font-semibold text-fg">
+                              {t.mailbox}
+                            </span>
+                          </Tooltip>
                           <Badge tone={interrupted ? 'amber' : statusTone(status)}>
                             {interrupted ? '已中断' : TASK_STATUS_LABEL[status] || status}
                           </Badge>
@@ -774,6 +855,7 @@ export default function TasksPage({
                         <>
                           <Button
                             size="sm"
+                            variant="softAmber"
                             onClick={() => actionMut.mutate({ id: t.id, action: 'pause' })}
                           >
                             暂停
@@ -817,7 +899,11 @@ export default function TasksPage({
                             </Button>
                           </Tooltip>
                           <Tooltip content="Foxmail 账号目录包（含 messages.db）；可下载 zip 或直接保存到备份库，之后通过「灌入 Foxmail」导入">
-                            <Button size="sm" onClick={() => openFoxmailPackage([t])}>
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              onClick={() => openFoxmailPackage([t])}
+                            >
                               Foxmail 档案
                             </Button>
                           </Tooltip>
@@ -833,6 +919,7 @@ export default function TasksPage({
                           )}
                           <Button
                             size="sm"
+                            variant="softAmber"
                             onClick={() => actionMut.mutate({ id: t.id, action: 'reveal' })}
                           >
                             定位
@@ -859,7 +946,11 @@ export default function TasksPage({
                         </Button>
                       )}
                       {t.retry_count > 0 && (
-                        <Button size="sm" onClick={() => setRetryLogTask(t)}>
+                        <Button
+                          size="sm"
+                          variant="softPurple"
+                          onClick={() => setRetryLogTask(t)}
+                        >
                           继续记录
                         </Button>
                       )}
@@ -1255,8 +1346,40 @@ export default function TasksPage({
           同时删除磁盘上的归档 zip（不可恢复）
         </label>
         <p className="mt-2 text-xs leading-relaxed text-fg-muted">
-          不勾选时只删除任务记录、保留归档
-          zip，并移入「恢复已删除归档」列表；打开邮件浏览、登记/清理归档根或重启服务都不会自动恢复，需要时可点击归档记录右上角的「恢复已删除归档」手动勾选恢复。
+          不勾选时只删除任务记录、保留归档 zip，并移入「恢复已删除归档」列表。
+        </p>
+      </Confirm>
+
+      <Confirm
+        open={deleteAllOpen}
+        title="删除全部归档任务"
+        danger
+        confirmText={deleteAllMut.isPending ? '删除中…' : '确认删除'}
+        confirmDisabled={deleteAllMut.isPending || selectedIds.length === 0}
+        message={
+          <>
+            将删除所选的 {selectedIds.length} 条归档任务记录
+            {deleteAllFiles
+              ? '，并删除磁盘上的归档 zip，此操作不可撤销。'
+              : '，归档 zip 会保留并可稍后恢复。'}
+          </>
+        }
+        onCancel={() => {
+          if (!deleteAllMut.isPending) setDeleteAllOpen(false);
+        }}
+        onConfirm={() => deleteAllMut.mutate()}
+      >
+        <label className="mt-3 flex cursor-pointer items-center gap-2 text-sm text-fg-secondary">
+          <input
+            type="checkbox"
+            className="h-4 w-4 accent-red-600"
+            checked={deleteAllFiles}
+            onChange={e => setDeleteAllFiles(e.target.checked)}
+          />
+          同时删除磁盘上的归档 zip（不可恢复）
+        </label>
+        <p className="mt-2 text-xs leading-relaxed text-fg-muted">
+          不勾选时只删除任务记录、保留归档 zip，并移入「恢复已删除归档」列表。
         </p>
       </Confirm>
 

@@ -23,6 +23,7 @@ type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
     | 'ghost'
     | 'success'
     | 'softSuccess'
+    | 'softPurple'
     | 'softAmber';
   size?: 'sm' | 'md' | 'icon';
 };
@@ -48,6 +49,8 @@ export function Button({ variant = 'secondary', size = 'md', className, ...rest 
       'bg-emerald-600 text-white hover:bg-emerald-700 focus-visible:ring-emerald-300 dark:focus-visible:ring-emerald-800',
     softSuccess:
       'border border-emerald-300 bg-emerald-50 text-emerald-600 hover:border-emerald-400 hover:bg-emerald-100 focus-visible:ring-emerald-200 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/60 dark:focus-visible:ring-emerald-900',
+    softPurple:
+      'border border-purple-300 bg-purple-50 text-purple-600 hover:border-purple-400 hover:bg-purple-100 focus-visible:ring-purple-200 dark:border-purple-800 dark:bg-purple-950/40 dark:text-purple-300 dark:hover:bg-purple-950/60 dark:focus-visible:ring-purple-900',
     softAmber:
       'border border-amber-300 bg-amber-50 text-amber-600 hover:border-amber-400 hover:bg-amber-100 focus-visible:ring-amber-200 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300 dark:hover:bg-amber-950/60 dark:focus-visible:ring-amber-900',
     ghost:
@@ -641,6 +644,7 @@ export function Tooltip({
   align = 'center',
   wide = false,
   nowrap = false,
+  fluid = false,
   className,
 }: {
   content: React.ReactNode;
@@ -649,6 +653,7 @@ export function Tooltip({
   align?: 'center' | 'start';
   wide?: boolean;
   nowrap?: boolean;
+  fluid?: boolean;
   className?: string;
 }) {
   const anchorRef = useRef<HTMLSpanElement>(null);
@@ -659,6 +664,7 @@ export function Tooltip({
     left: number;
     top: number;
     placement: 'top' | 'bottom';
+    maxWidth?: number;
   } | null>(null);
 
   useEffect(() => {
@@ -675,10 +681,12 @@ export function Tooltip({
     const a = anchor.getBoundingClientRect();
     const vw = document.documentElement.clientWidth;
     const vh = document.documentElement.clientHeight;
-    const tw = tip.offsetWidth;
-    const th = tip.offsetHeight;
     const gap = 8;
     const margin = 8;
+    const maxWidth = fluid ? Math.max(160, vw - a.left - margin) : undefined;
+    if (maxWidth !== undefined) tip.style.maxWidth = `${maxWidth}px`;
+    const tw = tip.offsetWidth;
+    const th = tip.offsetHeight;
     let placement: 'top' | 'bottom' = side;
     const overflowTop = a.top - th - gap < margin;
     const overflowBottom = a.bottom + th + gap > vh - margin;
@@ -688,7 +696,7 @@ export function Tooltip({
       placement = a.top > vh - a.bottom ? 'top' : 'bottom';
     }
     let left: number;
-    if (align === 'start') {
+    if (align === 'start' || fluid) {
       left = a.left;
     } else {
       left = a.left + a.width / 2 - tw / 2;
@@ -696,8 +704,8 @@ export function Tooltip({
     if (left + tw > vw - margin) left = vw - margin - tw;
     if (left < margin) left = margin;
     const top = placement === 'top' ? a.top - gap : a.bottom + gap;
-    setCoords({ left, top, placement });
-  }, [open, side, align, content]);
+    setCoords({ left, top, placement, maxWidth });
+  }, [open, side, align, content, fluid, wide, nowrap]);
 
   if (!content) return <>{children}</>;
 
@@ -737,15 +745,18 @@ export function Tooltip({
               top: coords ? coords.top : -9999,
               transform: coords && coords.placement === 'top' ? 'translateY(-100%)' : undefined,
               visibility: coords ? 'visible' : 'hidden',
-              maxWidth: nowrap
-                ? 'calc(100vw - 16px)'
-                : wide
-                  ? 'min(560px, calc(100vw - 16px))'
-                  : 'min(320px, calc(100vw - 16px))',
+              maxWidth:
+                coords?.maxWidth !== undefined
+                  ? `${coords.maxWidth}px`
+                  : fluid || nowrap
+                    ? 'calc(100vw - 16px)'
+                    : wide
+                      ? 'min(560px, calc(100vw - 16px))'
+                      : 'min(320px, calc(100vw - 16px))',
             }}
             className={cn(
               'pointer-events-none fixed z-[200] rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs leading-5 text-gray-100 shadow-xl dark:border-slate-500 dark:bg-slate-700',
-              wide && !nowrap && 'break-all',
+              (wide || fluid) && !nowrap && 'break-all',
               nowrap && 'whitespace-nowrap'
             )}
           >
