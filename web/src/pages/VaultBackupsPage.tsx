@@ -615,7 +615,7 @@ export default function VaultBackupsPage({ onNavigate }: { onNavigate: (p: strin
         <Field
           label="新目录名"
           hint={
-            '不能包含 / 或 \\，不要以 . 开头。建议：姓名_邮箱，例如 张三_zhangsan@sunline.cn；改名会同步更新账号目录内的邮箱身份信息'
+            '不能包含 / 或 \\，不要以 . 开头。建议：姓名_邮箱，例如 张三_zhangsan@example.com；改名会同步更新账号目录内的邮箱身份信息'
           }
         >
           <Input value={newName} onChange={e => setNewName(e.target.value)} autoFocus />

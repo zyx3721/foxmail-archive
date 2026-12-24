@@ -45,8 +45,8 @@ func readUntilTagged(t *testing.T, r *bufio.Reader, conn net.Conn, tag string) s
 
 func TestReadOnlyImapFlow(t *testing.T) {
 	backup := t.TempDir()
-	acc := filepath.Join(backup, "acc@example.com")
-	b, err := foxmailprofile.Open(acc, "acc@example.com", []foxmailprofile.Folder{
+	acc := filepath.Join(backup, "acc@demo.local")
+	b, err := foxmailprofile.Open(acc, "acc@demo.local", []foxmailprofile.Folder{
 		{Raw: "INBOX", Display: "收件箱"},
 		{Raw: "Other/团队", Display: "其他文件夹/团队"},
 	}, "", false)
@@ -91,10 +91,10 @@ func TestReadOnlyImapFlow(t *testing.T) {
 		return readUntilTagged(t, r, conn, tag)
 	}
 
-	if out := send("a1", `LOGIN "acc@example.com" "wrong"`); !strings.Contains(out, "a1 NO") {
+	if out := send("a1", `LOGIN "acc@demo.local" "wrong"`); !strings.Contains(out, "a1 NO") {
 		t.Fatalf("bad login should fail: %s", out)
 	}
-	if out := send("a2", `LOGIN "acc@example.com" "secret"`); !strings.Contains(out, "a2 OK") {
+	if out := send("a2", `LOGIN "acc@demo.local" "secret"`); !strings.Contains(out, "a2 OK") {
 		t.Fatalf("login failed: %s", out)
 	}
 	out := send("a3", `LIST "" "*"`)
@@ -154,8 +154,8 @@ func TestReadOnlyImapFlow(t *testing.T) {
 
 func TestStateReleasesBackupDBHandle(t *testing.T) {
 	backup := t.TempDir()
-	acc := filepath.Join(backup, "locktest@example.com")
-	b, err := foxmailprofile.Open(acc, "locktest@example.com", []foxmailprofile.Folder{
+	acc := filepath.Join(backup, "locktest@demo.local")
+	b, err := foxmailprofile.Open(acc, "locktest@demo.local", []foxmailprofile.Folder{
 		{Raw: "INBOX", Display: "收件箱"},
 	}, "", false)
 	if err != nil {
@@ -181,8 +181,8 @@ func TestStateReleasesBackupDBHandle(t *testing.T) {
 
 func TestFindProfileRefreshesAfterRename(t *testing.T) {
 	backup := t.TempDir()
-	oldName := "old@example.com"
-	newName := "renamed@example.com"
+	oldName := "old@demo.local"
+	newName := "renamed@demo.local"
 	acc := filepath.Join(backup, oldName)
 	b, err := foxmailprofile.Open(acc, oldName, []foxmailprofile.Folder{
 		{Raw: "INBOX", Display: "收件箱"},
@@ -208,8 +208,8 @@ func TestFindProfileRefreshesAfterRename(t *testing.T) {
 
 func TestFindProfileWindowsIngestAlias(t *testing.T) {
 	backup := t.TempDir()
-	acc := filepath.Join(backup, "wanhoujun@sunline.cn")
-	b, err := foxmailprofile.Open(acc, "wanhoujun@sunline.cn", []foxmailprofile.Folder{
+	acc := filepath.Join(backup, "tester001@demo.local")
+	b, err := foxmailprofile.Open(acc, "tester001@demo.local", []foxmailprofile.Folder{
 		{Raw: "INBOX", Display: "收件箱"},
 	}, "", false)
 	if err != nil {
@@ -220,19 +220,19 @@ func TestFindProfileWindowsIngestAlias(t *testing.T) {
 	}
 	svc := NewService(func() string { return backup })
 	defer svc.Stop()
-	alias := foxmailenv.WindowsImapLoginEmail("wanhoujun@sunline.cn")
-	if p := svc.findProfile(alias); p == nil || p.Name != "wanhoujun@sunline.cn" {
+	alias := foxmailenv.WindowsImapLoginEmail("tester001@demo.local")
+	if p := svc.findProfile(alias); p == nil || p.Name != "tester001@demo.local" {
 		t.Fatalf("alias %q did not resolve: %+v", alias, p)
 	}
-	if p := svc.findProfile("wanhoujun@local.test"); p == nil || p.Name != "wanhoujun@sunline.cn" {
+	if p := svc.findProfile("tester001@local.test"); p == nil || p.Name != "tester001@demo.local" {
 		t.Fatalf("prefix fallback failed: %+v", p)
 	}
 }
 
 func TestSelectLogDeduplicatesAcrossConnections(t *testing.T) {
 	backup := t.TempDir()
-	acc := filepath.Join(backup, "multi@example.com")
-	b, err := foxmailprofile.Open(acc, "multi@example.com", []foxmailprofile.Folder{
+	acc := filepath.Join(backup, "multi@demo.local")
+	b, err := foxmailprofile.Open(acc, "multi@demo.local", []foxmailprofile.Folder{
 		{Raw: "INBOX", Display: "收件箱"},
 		{Raw: "Drafts", Display: "草稿箱"},
 		{Raw: "Other", Display: "其他"},
@@ -281,8 +281,8 @@ func TestSelectLogDeduplicatesAcrossConnections(t *testing.T) {
 	defer c1.Close()
 	c2, r2 := open()
 	defer c2.Close()
-	send(c1, r1, "a1", `LOGIN "multi@example.com" "secret"`)
-	send(c2, r2, "b1", `LOGIN "multi@example.com" "secret"`)
+	send(c1, r1, "a1", `LOGIN "multi@demo.local" "secret"`)
+	send(c2, r2, "b1", `LOGIN "multi@demo.local" "secret"`)
 	send(c1, r1, "a2", `SELECT "INBOX"`)
 	send(c2, r2, "b2", `SELECT "INBOX"`)
 	send(c1, r1, "a3", `SELECT "Drafts"`)
@@ -306,7 +306,7 @@ func TestSelectLogDeduplicatesAcrossConnections(t *testing.T) {
 	}
 	loginLogs := 0
 	for _, line := range svc.LogLines(0) {
-		if strings.Contains(line, "multi@example.com：登录成功") {
+		if strings.Contains(line, "multi@demo.local：登录成功") {
 			loginLogs++
 		}
 	}
@@ -314,7 +314,7 @@ func TestSelectLogDeduplicatesAcrossConnections(t *testing.T) {
 		t.Fatalf("concurrent logins should log once, got %d: %v", loginLogs, svc.LogLines(0))
 	}
 	for _, line := range svc.LogLines(0) {
-		if strings.Contains(line, "选中 收件箱") && !strings.Contains(line, "multi@example.com：选中 收件箱（1 封）") {
+		if strings.Contains(line, "选中 收件箱") && !strings.Contains(line, "multi@demo.local：选中 收件箱（1 封）") {
 			t.Fatalf("select log format unexpected: %s", line)
 		}
 	}
@@ -322,8 +322,8 @@ func TestSelectLogDeduplicatesAcrossConnections(t *testing.T) {
 
 func TestStateReportsExistsAndLastIngest(t *testing.T) {
 	backup := t.TempDir()
-	acc := filepath.Join(backup, "exists@example.com")
-	b, err := foxmailprofile.Open(acc, "exists@example.com", []foxmailprofile.Folder{
+	acc := filepath.Join(backup, "exists@demo.local")
+	b, err := foxmailprofile.Open(acc, "exists@demo.local", []foxmailprofile.Folder{
 		{Raw: "INBOX", Display: "收件箱"},
 	}, "", false)
 	if err != nil {
@@ -334,7 +334,7 @@ func TestStateReportsExistsAndLastIngest(t *testing.T) {
 	}
 	svc := NewService(func() string { return backup })
 	defer svc.Stop()
-	svc.SetAccountExists(func(name string) bool { return name == "exists@example.com" })
+	svc.SetAccountExists(func(name string) bool { return name == "exists@demo.local" })
 	svc.SetLastIngestReport(map[string]any{"created": 1})
 	st := svc.State()
 	accounts, _ := st["accounts"].([]accountView)

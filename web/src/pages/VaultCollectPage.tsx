@@ -177,7 +177,7 @@ export default function VaultCollectPage() {
               rows={8}
               value={text}
               onChange={e => setText(e.target.value)}
-              placeholder={'zhangsan@sunline.cn\nlisi@sunline.cn\nwangwu@sunline.cn'}
+              placeholder={'zhangsan@example.com\nlisi@example.com\nwangwu@example.com'}
               className="font-mono text-xs"
             />
           </Field>

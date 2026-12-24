@@ -247,7 +247,7 @@ export default function PushPage() {
                 <div className="rounded-md border border-white dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2">
                   <div className="text-fg-muted">账号</div>
                   <div className="mt-0.5">
-                    「可以灌进去的账号」表里的目录名，例如 zhangsan@sunline.cn
+                    「可以灌进去的账号」表里的目录名，例如 zhangsan@example.com
                   </div>
                 </div>
                 <div className="rounded-md border border-white dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2">
@@ -271,7 +271,7 @@ export default function PushPage() {
               </p>
               <p className="mt-1 text-[11px] leading-relaxed text-fg-muted">
                 腾讯企业邮账号若无法取消勾选 SSL，可把 Foxmail 「邮件帐号」改为占位地址（例如
-                wanhoujun@local.test ）；本机服务会按 @ 前名称回退匹配备份目录。
+                zhangsan@local.test ）；本机服务会按 @ 前名称回退匹配备份目录。
               </p>
             </div>
           </div>

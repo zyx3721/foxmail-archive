@@ -82,7 +82,7 @@ export default function BatchPage() {
               rows={12}
               value={text}
               onChange={e => setText(e.target.value)}
-              placeholder={'zhangsan@sunline.cn\nlisi@sunline.cn\nwangwu@sunline.cn OldPass123'}
+              placeholder={'zhangsan@example.com\nlisi@example.com\nwangwu@example.com OldPass123'}
               className="font-mono text-xs"
               style={{ lineHeight: '19px' }}
             />

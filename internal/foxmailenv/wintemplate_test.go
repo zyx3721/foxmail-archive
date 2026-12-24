@@ -11,17 +11,17 @@ import (
 )
 
 func TestWindowsImapLoginEmail(t *testing.T) {
-	email := WindowsImapLoginEmail("wanhoujun@sunline.cn")
+	email := WindowsImapLoginEmail("tester001@demo.local")
 	if len(email) != 20 || !strings.HasSuffix(email, "@local.test") {
 		t.Fatalf("unexpected alias format: %q (len %d)", email, len(email))
 	}
-	if strings.HasPrefix(email, "wanh") != true {
+	if strings.HasPrefix(email, "test") != true {
 		t.Fatalf("alias should keep readable 4-char prefix: %q", email)
 	}
-	if got := WindowsImapLoginEmail("  WANHOUJUN@SUNLINE.CN "); got != email {
+	if got := WindowsImapLoginEmail("  TESTER001@DEMO.LOCAL "); got != email {
 		t.Fatalf("alias should be deterministic/case-insensitive: %q != %q", got, email)
 	}
-	if other := WindowsImapLoginEmail("sunprint@sunline.cn"); other == email || len(other) != 20 {
+	if other := WindowsImapLoginEmail("tester02@demo.local"); other == email || len(other) != 20 {
 		t.Fatalf("different accounts must have distinct aliases: %q vs %q", email, other)
 	}
 }
@@ -78,14 +78,14 @@ func TestWinTemplateSanitizedAndBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(rec, []byte("wanhoujun")) || bytes.Contains(rec, utf16LEASCII("wanhoujun")) {
+	if bytes.Contains(rec, []byte("tester01")) || bytes.Contains(rec, utf16LEASCII("tester01")) {
 		t.Fatal("embedded template still contains original account name")
 	}
-	login, cfg, htb, built, err := buildWinTemplateFiles("wanhoujun@sunline.cn", 1143)
+	login, cfg, htb, built, err := buildWinTemplateFiles("tester001@demo.local", 1143)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if login != "wanhoujun@sunline.cn" {
+	if login != "tester001@demo.local" {
 		t.Fatalf("login should use original email: %q", login)
 	}
 	if len(cfg) != 2048 || len(htb) != 176 || len(built) != winTemplateRec0Size {
@@ -108,19 +108,19 @@ func TestWinTemplateSanitizedAndBuild(t *testing.T) {
 	}
 	checkConfigBlockLengths(t, built, 1982)
 	// A 21-character address exercises variable-length RECF block rebuilding.
-	longerLogin, _, _, longerRec, err := buildWinTemplateFiles("hongzelong@sunline.cn", 143)
+	longerLogin, _, _, longerRec, err := buildWinTemplateFiles("tester0001@demo.local", 143)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if longerLogin != "hongzelong@sunline.cn" || accountEmailFromRec0(longerRec) != longerLogin {
+	if longerLogin != "tester0001@demo.local" || accountEmailFromRec0(longerRec) != longerLogin {
 		t.Fatalf("longer email was not written: login=%q field=%q", longerLogin, accountEmailFromRec0(longerRec))
 	}
 	checkConfigBlockLengths(t, longerRec, 0)
-	if got := bytes.Count(longerRec, []byte("hongzelong@sunline.cn")); got != 6 {
+	if got := bytes.Count(longerRec, []byte("tester0001@demo.local")); got != 6 {
 		t.Fatalf("longer email appears %d times in ASCII records, want 6", got)
 	}
 	// A 30-character address should still keep the original identity by shrinking signatures.
-	longLogin := "changning.NingChang@sunline.cn"
+	longLogin := "longlocalname000001@demo.local"
 	gotLongLogin, _, _, longRec, err := buildWinTemplateFiles(longLogin, 143)
 	if err != nil {
 		t.Fatal(err)
@@ -134,7 +134,7 @@ func TestWinTemplateSanitizedAndBuild(t *testing.T) {
 	checkConfigBlockLengths(t, longRec, 0)
 	// Addresses too large for the fixed 2 KB template blocks fall back to an internal alias,
 	// while Email/ReplyEmail/SenderName still display the original address when possible.
-	tooLong := strings.Repeat("a", 46) + "@sunline.cn"
+	tooLong := strings.Repeat("a", 46) + "@demo.local"
 	fallbackLogin, fallbackCfg, _, fallbackRec, err := buildWinTemplateFiles(tooLong, 143)
 	if err != nil {
 		t.Fatal(err)
@@ -158,7 +158,7 @@ func TestWinTemplateSanitizedAndBuild(t *testing.T) {
 	if bytes.Contains(cfg, utf16LEASCII(winTemplateLocal)) {
 		t.Fatal("placeholder remains in generated Account.cfg")
 	}
-	if !bytes.Contains(cfg, utf16LEASCII("wanhoujun@sunline.cn")) {
+	if !bytes.Contains(cfg, utf16LEASCII("tester001@demo.local")) {
 		t.Fatal("generated Account.cfg should display the original email name")
 	}
 	if checkIncomingPorts(t, built, 1143) == 0 {
@@ -172,18 +172,18 @@ func TestCreateWindowsImapAccount(t *testing.T) {
 	}
 	root := t.TempDir()
 	listPath := filepath.Join(root, ListName)
-	initial := append([]byte{0xff, 0xfe}, utf16LEASCII("Storage\\base@example.com\\"+"\r\n")...)
+	initial := append([]byte{0xff, 0xfe}, utf16LEASCII("Storage\\base@demo.local\\"+"\r\n")...)
 	if err := os.WriteFile(listPath, initial, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	created, err := CreateWindowsImapAccount(root, "wanhoujun@sunline.cn", 1143)
+	created, err := CreateWindowsImapAccount(root, "tester001@demo.local", 1143)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if created.LoginEmail != "wanhoujun@sunline.cn" {
+	if created.LoginEmail != "tester001@demo.local" {
 		t.Fatalf("unexpected login: %q", created.LoginEmail)
 	}
-	if created.Dir != filepath.Join(root, "Storage", "wanhoujun@sunline.cn") {
+	if created.Dir != filepath.Join(root, "Storage", "tester001@demo.local") {
 		t.Fatalf("unexpected dir: %q", created.Dir)
 	}
 	if !IsGeneratedWindowsAccount(created.Dir) {
@@ -205,30 +205,30 @@ func TestCreateWindowsImapAccount(t *testing.T) {
 		t.Fatal("generated Account.rec0 is invalid")
 	}
 	checkIncomingPorts(t, rec, 1143)
-	if !ListRegistered(root)[strings.ToLower("wanhoujun@sunline.cn")] {
+	if !ListRegistered(root)[strings.ToLower("tester001@demo.local")] {
 		t.Fatal("new account was not registered under original email in FMStorage.list")
 	}
 	cfg, err := os.ReadFile(filepath.Join(created.Dir, "Accounts", "Account.cfg"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(cfg, utf16LEASCII("wanhoujun@sunline.cn")) {
+	if !bytes.Contains(cfg, utf16LEASCII("tester001@demo.local")) {
 		t.Fatal("generated Account.cfg should display the original email name")
 	}
-	if err := UpdateWindowsAccountDisplay(root, "wanhoujun@sunline.cn"); err != nil {
+	if err := UpdateWindowsAccountDisplay(root, "tester001@demo.local"); err != nil {
 		t.Fatalf("update display: %v", err)
 	}
-	if login, err := SyncWindowsAccount(root, "wanhoujun@sunline.cn"); err != nil || login != "wanhoujun@sunline.cn" {
+	if login, err := SyncWindowsAccount(root, "tester001@demo.local"); err != nil || login != "tester001@demo.local" {
 		t.Fatalf("sync account: login=%q err=%v", login, err)
 	}
-	if _, err := CreateWindowsImapAccount(root, "wanhoujun@sunline.cn", 1143); !errors.Is(err, ErrFoxmailAccountExists) {
+	if _, err := CreateWindowsImapAccount(root, "tester001@demo.local", 1143); !errors.Is(err, ErrFoxmailAccountExists) {
 		t.Fatalf("second create should return ErrFoxmailAccountExists, got %v", err)
 	}
-	second, err := CreateWindowsImapAccount(root, "sunprint@sunline.cn", 143)
+	second, err := CreateWindowsImapAccount(root, "tester02@demo.local", 143)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second.LoginEmail != "sunprint@sunline.cn" || second.Dir != filepath.Join(root, "Storage", "sunprint@sunline.cn") {
+	if second.LoginEmail != "tester02@demo.local" || second.Dir != filepath.Join(root, "Storage", "tester02@demo.local") {
 		t.Fatalf("second account should use its original email: %+v", second)
 	}
 	gid1, _ := os.ReadFile(filepath.Join(created.Dir, "FMStorage.gid"))
@@ -236,7 +236,7 @@ func TestCreateWindowsImapAccount(t *testing.T) {
 	if bytes.Equal(gid1, gid2) {
 		t.Fatal("each account must have a unique FMStorage.gid")
 	}
-	longName := "verylonglocalpart1234567890@sunline.cn"
+	longName := "verylonglocalpart1234567890@demo.local"
 	third, err := CreateWindowsImapAccount(root, longName, 143)
 	if err != nil {
 		t.Fatal(err)
@@ -247,7 +247,7 @@ func TestCreateWindowsImapAccount(t *testing.T) {
 	if !ListRegistered(root)[strings.ToLower(longName)] {
 		t.Fatal("long account should register under original email")
 	}
-	longerName := strings.Repeat("a", 46) + "@sunline.cn"
+	longerName := strings.Repeat("a", 46) + "@demo.local"
 	fourth, err := CreateWindowsImapAccount(root, longerName, 143)
 	if err != nil {
 		t.Fatal(err)
@@ -266,11 +266,11 @@ func TestMigrateWindowsAliasAccount(t *testing.T) {
 	}
 	root := t.TempDir()
 	listPath := filepath.Join(root, ListName)
-	initial := append([]byte{0xff, 0xfe}, utf16LEASCII("Storage\\base@example.com\\"+"\r\n")...)
+	initial := append([]byte{0xff, 0xfe}, utf16LEASCII("Storage\\base@demo.local\\"+"\r\n")...)
 	if err := os.WriteFile(listPath, initial, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	name := "wanhoujun@sunline.cn"
+	name := "tester001@demo.local"
 	created, err := CreateWindowsImapAccount(root, name, 1143)
 	if err != nil {
 		t.Fatal(err)
@@ -291,7 +291,9 @@ func TestMigrateWindowsAliasAccount(t *testing.T) {
 	}
 	rec = bytes.ReplaceAll(rec, []byte(name), []byte(alias))
 	rec = bytes.ReplaceAll(rec, utf16LEASCII(name), utf16LEASCII(alias))
-	rec = bytes.ReplaceAll(rec, utf16LEASCII("wanhoujun"), utf16LEASCII("wanh33d1b"))
+	local := name[:strings.IndexByte(name, '@')]
+	aliasLocal := strings.TrimSuffix(alias, "@local.test")
+	rec = bytes.ReplaceAll(rec, utf16LEASCII(local), utf16LEASCII(aliasLocal))
 	if err := os.WriteFile(recPath, rec, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +332,7 @@ func TestActivateFoxmailAccount(t *testing.T) {
 		t.Skip("Windows-only Foxmail activation")
 	}
 	root := t.TempDir()
-	account := "active@sunline.cn"
+	account := "active@demo.local"
 	if err := os.MkdirAll(filepath.Join(root, "Storage", account), 0o755); err != nil {
 		t.Fatal(err)
 	}

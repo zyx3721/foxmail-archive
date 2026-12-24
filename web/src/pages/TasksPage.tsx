@@ -591,7 +591,7 @@ export default function TasksPage({
             <Input
               value={form.mailbox}
               onChange={e => setForm({ ...form, mailbox: e.target.value })}
-              placeholder="例如 zhangsan@sunline.cn"
+              placeholder="例如 zhangsan@example.com"
               autoComplete="off"
             />
           </Field>
