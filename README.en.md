@@ -63,7 +63,7 @@ Shows task status, progress, folder and message counts; supports multi-select ba
 ### Mail browsing and full-text search
 
 - Browse archived mail in a folder tree, preview bodies and attachments, and download raw `.eml` files.
-- Search within the current mailbox or across all archives; matched keywords and body snippets are highlighted.
+- Search within the selected archive or across all archives; matched keywords and body snippets are highlighted.
 - Check results individually or Select all; choose a local folder and the local service saves `.eml` files directly (name collisions get a numeric suffix, existing files are not overwritten).
 
 | Mail browsing · Folder tree | Mail browsing · Search all archives |
@@ -84,10 +84,10 @@ Lists local and backed-up accounts with archive, restore, rename, delete and rev
 
 | Capability | Description |
 | --- | --- |
-| Mailbox preflight | Read-only folder counts, sizes and oldest dates; selected folders can be passed to an archive task |
+| Mailbox preflight | Read-only folder counts, sizes and oldest dates; selected folders start an archive task directly; results can be deleted |
 | Archive tasks | Serial queue with parallel connections per task; pause / resume / cancel / continue / restart recovery / resume / 2% failure tolerance |
 | Archive packages | Layered zip (`.eml`, structure and manifest, import guide) and Foxmail profile package (account directories; save to vault for ingest) |
-| Import into Foxmail | macOS can generate `Profiles/` accounts directly; Windows / macOS can save the Foxmail package to the vault and import via Ingest into Foxmail |
+| Import into Foxmail | macOS can generate `Profiles/` accounts directly; Windows reuses the local read-only IMAP batch-ingest template; both can also save the Foxmail package to the vault and ingest it |
 | Batch archive | Paste mailbox list with a shared password; per-line passwords, deduplication and per-line skip reasons |
 | Mail browsing / search | Folder tree browsing, body and attachment preview, `.eml` download; per-mailbox and cross-archive search with keyword and snippet highlights |
 | Vault collection | Pull mailboxes from IMAP into Foxmail account directories with `MAIL_WORKERS`; concurrent jobs, stop, resume and per-account delete |
@@ -199,7 +199,7 @@ flowchart TB
 
 1. Open Settings and confirm the default archive directory and vault directory (defaults to `<program>/backup`; another absolute path can be set); the Foxmail data directory is auto-detected when unset and can be entered manually.
 2. Open Preflight, enter the mailbox, password / app password and IMAP server (Tencent Exmail default `imap.exmail.qq.com:993`), then pick folders.
-3. Click "Archive selected folders", confirm mailbox, password and selection, then click "Start archive" and watch progress under Archive Tasks.
+3. Click "Archive selected folders"; it jumps to Archive Tasks and starts archiving directly, where progress is shown live.
 4. Download the layered zip or Foxmail package (download zip or save directly to the vault for ingest); or browse, search, select results and save `.eml` files to a local folder in Mail Browse (with keyword highlights).
 5. For long-term account retention, use Vault Collect to build an account directory, or archive an existing account under Foxmail Accounts; restore it when needed or use Ingest into Foxmail.
 
@@ -226,7 +226,7 @@ See the detailed Chinese user guide at [docs/使用指南.md](docs/使用指南.
 
 - The archive contains `foxmail-archive`, `启动.command` and `使用说明.txt`; open `启动.command` to start.
 - If Gatekeeper blocks it, right-click `启动.command` → Open, or run `xattr -dr com.apple.quarantine .`.
-- Import into Foxmail requires Foxmail for Mac installed with at least one signed-in account; Ingest into Foxmail works on both platforms.
+- Import into Foxmail works on both platforms: macOS writes directly into `Profiles/`, while Windows reuses the local read-only IMAP batch-ingest template; Ingest into Foxmail works on both platforms.
 
 ### Build from source
 
@@ -264,13 +264,13 @@ All endpoints live under `/api`. Success responses are `{ "ok": true, "data": ..
 | Group | Paths |
 | --- | --- |
 | System | `GET /api/health`, `GET /api/stats`, `GET /api/overview`, `GET/PUT /api/settings`, `GET /api/events` (SSE) |
-| Preflight | `GET /api/probe/state`, `POST /api/probe` |
+| Preflight | `GET/DELETE /api/probe/state`, `POST /api/probe` |
 | Archive tasks | `GET/POST /api/archive/tasks`, `POST /api/archive/tasks/batch`, `GET /api/archive/tasks/{id}`, `POST /api/archive/tasks/{id}/{pause\|resume\|cancel\|retry\|reveal\|delete}`, `GET /api/archive/tasks/{id}/{folders\|retries}`, `GET /api/archive/tasks/{id}/download?kind=zip\|foxmail`, `GET /api/archive/foxmail-package?ids=<id1,id2>`, `POST /api/archive/foxmail-package/save` |
 | Deleted archives | `GET /api/archive/deleted`, `POST /api/archive/deleted/restore` |
 | Archive roots | `GET/POST /api/archive/roots`, `POST /api/archive/roots/cleanup` |
-| Import into Foxmail | `POST /api/archive/import-foxmail` (macOS only) |
+| Import into Foxmail | `POST /api/archive/import-foxmail` (macOS / Windows) |
 | Browse | `GET /api/browse/tasks`, `GET /api/browse/tasks/{id}/{folders\|mails\|mail\|raw}`, `GET /api/browse/tasks/{id}/attachment?folder=...&name=...&index=N`, `POST /api/browse/pick-folder`, `POST /api/browse/download` (save into `dest_dir`, or return zip when omitted) |
-| Search | `GET /api/search` (keyword, fields, mailbox, date range and paging; results include `snippet`) |
+| Search | `GET /api/search` (keyword, fields, `task_id` / mailbox, date range and paging; results include `snippet`) |
 | Vault | `GET /api/vault/state`, `POST /api/vault/reveal`, `POST /api/vault/events/clear`, `POST /api/vault/accounts/{archive\|restore\|delete\|rename}`, `POST /api/vault/foxmail/{quit\|open}` |
 | Collect | `POST /api/vault/collect`, `POST /api/vault/collect/resume`, `GET /api/vault/collect/status`, `POST /api/vault/collect/cancel`, `POST /api/vault/collect/delete` |
 | Ingest | `GET /api/push/state`, `POST /api/push/start`, `POST /api/push/stop`, `POST /api/push/ingest` |
@@ -313,7 +313,7 @@ Some messages fail after retries; if failures stay within the 2% tolerance the t
 
 - Extract the layered zip and manually import `.eml` files per folder in Outlook / Foxmail.
 - On macOS use Import into Foxmail or extract the Foxmail package into `Profiles/`.
-- On Windows save the Foxmail package to the vault and import it via Ingest into Foxmail.
+- On Windows use Import into Foxmail directly (it writes to the vault and reuses local read-only IMAP ingest), or save the Foxmail package to the vault and import it via Ingest into Foxmail.
 
 ### What is `mail_fts` in generated account directories?
 

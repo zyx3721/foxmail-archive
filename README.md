@@ -61,7 +61,7 @@
 ### 邮件浏览与全文检索
 
 - 支持按文件夹浏览、预览正文与附件、下载原始 `.eml`。
-- 支持当前邮箱实时检索与跨全部归档条件检索，命中关键词与正文摘要高亮。
+- 支持当前选中归档实时检索与跨全部归档条件检索，命中关键词与正文摘要高亮。
 - 搜索结果可逐封勾选或全选全部结果，选择本机文件夹后直接保存 `.eml`（重名自动追加序号，不覆盖已有文件）。
 
 | 邮件浏览 · 文件夹树 | 邮件浏览 · 搜索全部归档 |
@@ -82,12 +82,12 @@
 
 | 能力 | 说明 |
 | --- | --- |
-| 邮箱预检 | 只读统计各文件夹封数、体积与最早日期，可勾选后带入归档任务 |
+| 邮箱预检 | 只读统计各文件夹封数、体积与最早日期，可勾选后直接开始归档；预检结果可删除 |
 | 归档任务 | 单队列串行、任务内多连接并行；支持暂停 / 恢复 / 取消 / 继续 / 重启恢复 / 断点续传与 2% 失败容差 |
 | 归档产物 | 分层 zip（`.eml` + 结构与清单 + 导入说明）与 Foxmail 档案包（账号目录，可保存到备份库后灌入） |
-| 导入 Foxmail | macOS 可一键生成 `Profiles/` 账号；Windows / macOS 可将「Foxmail 档案」保存到备份库后通过「灌入 Foxmail」导入 |
+| 导入 Foxmail | macOS 可一键生成 `Profiles/` 账号；Windows 复用本机只读 IMAP 批量灌入模板直接导入；两平台也可保存「Foxmail 档案」到备份库后灌入 |
 | 批量归档 | 粘贴邮箱名单与统一密码，支持行内密码、去重与逐行跳过原因 |
-| 邮件浏览 / 检索 | 文件夹树浏览、正文与附件预览、`.eml` 下载；当前邮箱与跨全部归档检索，关键词与摘要高亮 |
+| 邮件浏览 / 检索 | 文件夹树浏览、正文与附件预览、`.eml` 下载；当前选中归档与跨全部归档检索，关键词与摘要高亮 |
 | 备份库采集 | 直连 IMAP 生成 Foxmail 账号目录，`MAIL_WORKERS` 并行，支持多任务、停止、续采与按账号删除 |
 | Foxmail 账号 / 备份库 | 扫描本机与备份库账号，支持存档、还原、改名、删除、定位；Windows 自动维护 `FMStorage.list` |
 | 灌入 Foxmail | 只读 IMAP 服务（`127.0.0.1:143`）与自动批量灌入；macOS 复制到 `Profiles/`，Windows 生成非 SSL 本地账号并自动收信 |
@@ -197,7 +197,7 @@ flowchart TB
 
 1. 打开「设置」，确认默认归档目录与备份库目录（默认 `<程序目录>/backup`，可改为其他绝对路径）；Foxmail 数据目录未配置时会自动探测，也可手动填写。
 2. 进入「邮箱预检」，填写邮箱地址、密码 / 客户端授权码与 IMAP 服务器（腾讯企业邮默认 `imap.exmail.qq.com:993`），勾选要归档的文件夹。
-3. 点击「按所选开始归档」，确认邮箱、密码与选区后点「开始归档」，在「归档任务」查看实时进度。
+3. 点击「按所选开始归档」，自动跳转到「归档任务」并直接开始归档，在「归档任务」查看实时进度。
 4. 完成后下载分层 zip 或「Foxmail 档案」（可下载 zip 或直接保存到备份库后再灌入 Foxmail）；也可在「邮件浏览」直接查看、勾选保存到本地文件夹与全文检索（命中关键词高亮）。
 5. 需要长期保管账号时，使用「备份库采集」生成账号目录，或到「Foxmail 账号」把已有账号存档；查看时再还原，或用「灌入 Foxmail」让 Foxmail 自己收信。
 
@@ -224,7 +224,7 @@ foxmail-archive version
 
 - 解压后包含 `foxmail-archive`、`启动.command` 与 `使用说明.txt`；双击 `启动.command` 启动。
 - 若被 Gatekeeper 拦截，右键 `启动.command` → 打开，或执行 `xattr -dr com.apple.quarantine .`。
-- 「导入 Foxmail」需要本机安装 Foxmail for Mac 并登录过任意账号；「灌入 Foxmail」跨平台可用。
+- 「导入 Foxmail」macOS 与 Windows 均可用：macOS 直接写入本机 `Profiles/`，Windows 复用本机只读 IMAP 批量灌入模板；「灌入 Foxmail」跨平台可用。
 
 ### 从源码构建
 
@@ -262,13 +262,13 @@ GO_BIN=/path/to/go1.20.14/bin/go VERSION=1.0.0 bash scripts/build-mac.sh
 | 分组 | 路径 |
 | --- | --- |
 | 系统 | `GET /api/health`、`GET /api/stats`、`GET /api/overview`、`GET/PUT /api/settings`、`GET /api/events`（SSE） |
-| 预检 | `GET /api/probe/state`、`POST /api/probe` |
+| 预检 | `GET/DELETE /api/probe/state`、`POST /api/probe` |
 | 归档任务 | `GET/POST /api/archive/tasks`、`POST /api/archive/tasks/batch`、`GET /api/archive/tasks/{id}`、`POST /api/archive/tasks/{id}/{pause\|resume\|cancel\|retry\|reveal\|delete}`、`GET /api/archive/tasks/{id}/{folders\|retries}`、`GET /api/archive/tasks/{id}/download?kind=zip\|foxmail`、`GET /api/archive/foxmail-package?ids=<id1,id2>`、`POST /api/archive/foxmail-package/save` |
 | 已删除归档 | `GET /api/archive/deleted`、`POST /api/archive/deleted/restore` |
 | 归档根 | `GET/POST /api/archive/roots`、`POST /api/archive/roots/cleanup` |
-| 导入 Foxmail | `POST /api/archive/import-foxmail`（仅 macOS） |
+| 导入 Foxmail | `POST /api/archive/import-foxmail`（macOS / Windows） |
 | 浏览 | `GET /api/browse/tasks`、`GET /api/browse/tasks/{id}/{folders\|mails\|mail\|raw}`、`GET /api/browse/tasks/{id}/attachment?folder=...&name=...&index=N`、`POST /api/browse/pick-folder`、`POST /api/browse/download`（保存到所选目录，或省略 `dest_dir` 返回 zip） |
-| 检索 | `GET /api/search`（关键词、字段、邮箱、时间范围与分页；结果含 `snippet`） |
+| 检索 | `GET /api/search`（关键词、字段、`task_id` / 邮箱、时间范围与分页；结果含 `snippet`） |
 | 备份库 | `GET /api/vault/state`、`POST /api/vault/reveal`、`POST /api/vault/events/clear`、`POST /api/vault/accounts/{archive\|restore\|delete\|rename}`、`POST /api/vault/foxmail/{quit\|open}` |
 | 采集 | `POST /api/vault/collect`、`POST /api/vault/collect/resume`、`GET /api/vault/collect/status`、`POST /api/vault/collect/cancel`、`POST /api/vault/collect/delete` |
 | 灌入 | `GET /api/push/state`、`POST /api/push/start`、`POST /api/push/stop`、`POST /api/push/ingest` |
@@ -311,7 +311,7 @@ GO_BIN=/path/to/go1.20.14/bin/go VERSION=1.0.0 bash scripts/build-mac.sh
 
 - 分层 zip 解压后可在 Outlook / Foxmail 按目录手动导入 `.eml`。
 - macOS 可用「导入 Foxmail」或把「Foxmail 档案」解压到 `Profiles/`。
-- Windows 可把「Foxmail 档案」保存到备份库后通过「灌入 Foxmail」导入。
+- Windows 可直接用「导入 Foxmail」（自动写入备份库并复用本地只读 IMAP 灌入），也可把「Foxmail 档案」保存到备份库后通过「灌入 Foxmail」导入。
 
 ### 生成账号目录的 `mail_fts` 是什么？
 
