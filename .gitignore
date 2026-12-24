@@ -1,6 +1,6 @@
 # 运行时数据（含真实邮件内容，不进仓库）
 /data/
-/archive/
+/archive*/
 /tmp/
 /dist/
 /backup/
