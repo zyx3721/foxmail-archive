@@ -220,6 +220,7 @@ export default function ProbePage({
               type="password"
               value={password}
               onChange={e => setPassword(e.target.value)}
+              placeholder="邮箱密码或授权码"
               autoComplete="off"
             />
           </Field>
