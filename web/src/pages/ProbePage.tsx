@@ -220,7 +220,6 @@ export default function ProbePage({
               type="password"
               value={password}
               onChange={e => setPassword(e.target.value)}
-              placeholder="邮箱密码或授权码（刷新/切换页面后需重新输入）"
               autoComplete="off"
             />
           </Field>
@@ -404,7 +403,7 @@ export default function ProbePage({
           />
           <p className="mt-3 text-xs leading-relaxed text-fg-muted">
             提示：系统告警邮件又多又小，真正耗时的大头往往是带大附件的邮件——想省时间先看体积，再看封数。点右上角「按所选开始归档」后，
-            邮箱、密码与勾选会自动带到「归档任务」页，确认后点「开始归档」。
+            邮箱、密码与勾选会自动带到「归档任务」页并直接开始归档。
           </p>
         </Card>
       )}

@@ -117,21 +117,6 @@ export default function TasksPage({
   const lastPrefill = useRef<TaskPrefill | null>(null);
 
   useEffect(() => {
-    if (prefill && prefill !== lastPrefill.current) {
-      lastPrefill.current = prefill;
-      setForm({
-        mailbox: prefill.mailbox,
-        password: prefill.password,
-        host: prefill.host,
-        port: prefill.port,
-      });
-      setSelectedFolders(prefill.folders || []);
-      setEstSize(prefill.est_size || 0);
-      setEstSeconds(prefill.est_seconds || 0);
-    }
-  }, [prefill]);
-
-  useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedMailbox(qMailbox.trim()), 250);
     return () => window.clearTimeout(timer);
   }, [qMailbox]);
@@ -216,6 +201,48 @@ export default function TasksPage({
     },
     onError: (e: Error) => toast(e.message, 'err'),
   });
+
+  const prefillMut = useMutation({
+    mutationFn: (p: TaskPrefill) =>
+      api<Task>('/archive/tasks', {
+        body: {
+          mailbox: p.mailbox.trim(),
+          password: p.password,
+          host: p.host.trim(),
+          port: Number(p.port) || 993,
+          folders: p.folders,
+          est_size: p.est_size || undefined,
+          est_seconds: p.est_seconds || undefined,
+        },
+      }),
+    onSuccess: (_task, p) => {
+      toast(`已开始归档：${p.mailbox}`, 'ok');
+      setForm(f => ({ ...f, mailbox: '', password: '' }));
+      setSelectedFolders([]);
+      setEstSize(0);
+      setEstSeconds(0);
+      lastPrefill.current = null;
+      onConsumePrefill();
+      invalidate();
+    },
+    onError: (e: Error) => toast(e.message, 'err'),
+  });
+
+  useEffect(() => {
+    if (!prefill || prefill === lastPrefill.current) return;
+    lastPrefill.current = prefill;
+    setForm({
+      mailbox: prefill.mailbox,
+      password: prefill.password,
+      host: prefill.host,
+      port: prefill.port,
+    });
+    setSelectedFolders(prefill.folders || []);
+    setEstSize(prefill.est_size || 0);
+    setEstSeconds(prefill.est_seconds || 0);
+    onConsumePrefill();
+    prefillMut.mutate(prefill);
+  }, [prefill]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const actionMut = useMutation({
     mutationFn: (v: { id: string; action: string; body?: unknown }) =>
@@ -472,30 +499,15 @@ export default function TasksPage({
         }
       >
         {selectedFolders.length > 0 && (
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 px-3 py-2 text-xs text-blue-800 dark:text-blue-200">
-            <span>
-              已按预检选区提交：<b>{selectedFolders.length}</b> 个文件夹
-              {estSize > 0 && (
-                <>
-                  {' '}
-                  · 预估 {fmtSize(estSize)}
-                  {estSeconds > 0 && <> · 预计约 {fmtDuration(estSeconds)}</>}
-                </>
-              )}
-            </span>
-            <Button
-              size="sm"
-              variant="secondary"
-              className="bg-white/75 backdrop-blur-sm hover:bg-white dark:bg-slate-800/70 dark:hover:bg-slate-700/80"
-              onClick={() => {
-                setSelectedFolders([]);
-                setEstSize(0);
-                setEstSeconds(0);
-                onConsumePrefill();
-              }}
-            >
-              改为归档全部文件夹
-            </Button>
+          <div className="mb-3 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 px-3 py-2 text-xs text-blue-800 dark:text-blue-200">
+            已按预检选区提交：<b>{selectedFolders.length}</b> 个文件夹
+            {estSize > 0 && (
+              <>
+                {' '}
+                · 预估 {fmtSize(estSize)}
+                {estSeconds > 0 && <> · 预计约 {fmtDuration(estSeconds)}</>}
+              </>
+            )}
           </div>
         )}
         <form onSubmit={submit} className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
@@ -531,8 +543,16 @@ export default function TasksPage({
             />
           </Field>
           <div className="md:col-span-2 xl:col-span-4">
-            <Button type="submit" variant="primary" disabled={createMut.isPending}>
-              {createMut.isPending ? '提交中…' : '开始归档'}
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={createMut.isPending || prefillMut.isPending}
+            >
+              {prefillMut.isPending
+                ? '正在开始归档…'
+                : createMut.isPending
+                  ? '提交中…'
+                  : '开始归档'}
             </Button>
           </div>
         </form>
