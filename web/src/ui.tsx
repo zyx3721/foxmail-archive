@@ -182,6 +182,36 @@ export function Badge({
   );
 }
 
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** 将文本中命中的搜索关键词标成高亮，深浅色主题共用同一套配色。 */
+export function HighlightText({ text, terms }: { text: string; terms: string[] }) {
+  const clean = Array.from(new Set(terms.map(t => t.trim()).filter(Boolean))).sort(
+    (a, b) => b.length - a.length
+  );
+  if (!text || clean.length === 0) return <>{text}</>;
+  const re = new RegExp(`(${clean.map(escapeRegExp).join('|')})`, 'gi');
+  const parts = text.split(re);
+  return (
+    <>
+      {parts.map((part, i) =>
+        i % 2 === 1 && part ? (
+          <mark
+            key={i}
+            className="rounded-sm bg-amber-200/80 px-0.5 text-slate-900 dark:bg-amber-400/30 dark:text-amber-50"
+          >
+            {part}
+          </mark>
+        ) : (
+          part
+        )
+      )}
+    </>
+  );
+}
+
 export const VAULT_ACTION_LABEL: Record<string, string> = {
   collect: '采集',
   archive: '存档',

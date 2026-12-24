@@ -1,6 +1,23 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, BrowseMail, fmtSize, qs, SearchItem, Task } from '../api';
+
+const SEARCH_HIGHLIGHT_KEYS = ['q', 'subject', 'body', 'sender', 'recipient', 'attachment'];
+
+function termsFromParams(params: Record<string, string | string[]>): string[] {
+  const terms: string[] = [];
+  SEARCH_HIGHLIGHT_KEYS.forEach(key => {
+    const value = params[key];
+    if (Array.isArray(value)) {
+      value.forEach(v => {
+        if (v.trim()) terms.push(v.trim());
+      });
+    } else if (typeof value === 'string' && value.trim()) {
+      terms.push(value.trim());
+    }
+  });
+  return terms;
+}
 import { Badge, Button, Card, Empty, Field, Icon, Input, useToast } from '../ui';
 import {
   DateRangePicker,
@@ -456,6 +473,7 @@ export default function BrowsePage() {
                   <SearchResultList
                     items={mailboxSearchQ.data?.items || []}
                     resetKey={`mailbox:${taskId}:${mailboxTerm}`}
+                    terms={[mailboxTerm]}
                     variant="mailbox"
                     loading={mailboxSearchQ.isLoading}
                     error={mailboxSearchQ.isError ? (mailboxSearchQ.error as Error).message : ''}
@@ -543,6 +561,7 @@ export default function BrowsePage() {
               <SearchResultList
                 items={searchQ.data?.items || []}
                 resetKey={`global:${searchSeq}`}
+                terms={termsFromParams(applied.params)}
                 variant="global"
                 loading={searchQ.isLoading}
                 error={searchQ.isError ? (searchQ.error as Error).message : ''}

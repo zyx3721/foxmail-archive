@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -55,6 +56,13 @@ func TestSearchIndexAndManifest(t *testing.T) {
 	}
 	if items[0].Folder != "收件箱" || items[0].TaskID != "t1" {
 		t.Fatalf("unexpected item: %+v", items[0])
+	}
+	if !strings.Contains(items[0].Snippet, "登录") {
+		t.Fatalf("snippet = %q, want body excerpt containing 登录", items[0].Snippet)
+	}
+	total, items, _ = idx.Search(SearchParams{Body: "登录提醒", Mailboxes: []string{"a@b.com"}})
+	if total != 1 || !strings.Contains(items[0].Snippet, "登录提醒") {
+		t.Fatalf("body search snippet: total=%d items=%+v", total, items)
 	}
 	total, items, _ = idx.Search(SearchParams{Attachment: "report.pdf", Mailboxes: []string{"a@b.com"}})
 	if total != 1 || items[0].Folder != "其他文件夹/告警" {

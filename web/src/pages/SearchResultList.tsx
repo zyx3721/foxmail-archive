@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { apiDownload, fmtSize, SearchItem } from '../api';
-import { Badge, Button, useToast } from '../ui';
+import { Badge, Button, HighlightText, useToast } from '../ui';
 
 function itemKey(it: SearchItem): string {
   return `${it.task_id}|${it.id}`;
@@ -10,6 +10,8 @@ export interface SearchResultListProps {
   items: SearchItem[];
   /** 搜索条件变化时用于清空勾选，翻页不应改变该值。 */
   resetKey: string;
+  /** 用于高亮邮件卡片中命中的搜索关键词。 */
+  terms: string[];
   variant: 'mailbox' | 'global';
   loading?: boolean;
   error?: string;
@@ -23,6 +25,7 @@ export interface SearchResultListProps {
 export default function SearchResultList({
   items,
   resetKey,
+  terms,
   variant,
   loading,
   error,
@@ -154,13 +157,13 @@ export default function SearchResultList({
                 className="block min-w-0 flex-1 py-2.5 pr-3 text-left"
               >
                 <div className="flex items-start justify-between gap-3">
-                  <span className="text-sm font-medium text-fg">
-                    {it.subject || it.name}
+                  <span className="min-w-0 break-words text-sm font-medium text-fg">
+                    <HighlightText text={it.subject || it.name} terms={terms} />
                     {variant === 'global' && (
                       <span className="ml-2 text-xs font-normal text-fg-muted">[{it.folder}]</span>
                     )}
                   </span>
-                  <span className="whitespace-nowrap text-xs text-fg-muted">
+                  <span className="shrink-0 whitespace-nowrap text-xs text-fg-muted">
                     {it.received_date || it.sent_date || it.date}
                   </span>
                 </div>
@@ -169,25 +172,34 @@ export default function SearchResultList({
                     <Badge tone={variant === 'global' ? 'purple' : 'blue'} className="mr-2">
                       {variant === 'global' ? it.mailbox : it.folder}
                     </Badge>
-                    {it.sender}
-                    {variant === 'global' && it.recipients ? ` → ${it.recipients}` : ''}
+                    <HighlightText text={it.sender} terms={terms} />
+                    {variant === 'global' && it.recipients ? (
+                      <>
+                        {' → '}
+                        <HighlightText text={it.recipients} terms={terms} />
+                      </>
+                    ) : null}
                   </span>
-                  <span className="whitespace-nowrap">
-                    {it.attachments
-                      ? `附件：${it.attachments}${variant === 'global' ? ' · ' : ' · '}`
-                      : ''}
+                  <span className="shrink-0 whitespace-nowrap">
+                    {it.attachments ? (
+                      <>
+                        附件：
+                        <HighlightText text={it.attachments} terms={terms} /> ·{' '}
+                      </>
+                    ) : null}
                     {fmtSize(it.size)}
                   </span>
                 </div>
+                {it.snippet && (
+                  <div className="mt-1 line-clamp-2 text-xs leading-relaxed text-fg-muted">
+                    <HighlightText text={it.snippet} terms={terms} />
+                  </div>
+                )}
               </button>
             </div>
           );
         })}
-        {loading && (
-          <div className="p-4 text-sm text-fg-muted">
-            {variant === 'mailbox' ? '搜索中…' : '搜索中…'}
-          </div>
-        )}
+        {loading && <div className="p-4 text-sm text-fg-muted">搜索中…</div>}
         {error && <div className="p-4 text-sm text-red-600 dark:text-red-400">{error}</div>}
         {!loading && !error && items.length === 0 && (
           <div className="p-6 text-center text-sm text-fg-muted">{emptyText}</div>

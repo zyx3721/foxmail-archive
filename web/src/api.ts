@@ -338,6 +338,7 @@ export interface SearchItem {
   subject: string;
   attachments: string;
   size: number;
+  snippet?: string;
 }
 
 export interface BrowseMail {

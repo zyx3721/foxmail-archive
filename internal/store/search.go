@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	_ "modernc.org/sqlite"
 
@@ -56,6 +57,7 @@ type SearchItem struct {
 	Subject      string `json:"subject"`
 	Attachments  string `json:"attachments"`
 	Size         int64  `json:"size"`
+	Snippet      string `json:"snippet,omitempty"`
 }
 
 // OpenSearch opens data/mail_search.db and creates the shared schema (same table names as the old tool).
@@ -394,9 +396,19 @@ func (s *SearchIndex) Search(p SearchParams) (int, []SearchItem, error) {
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM `+join+` WHERE `+where, args...).Scan(&total); err != nil {
 		return 0, nil, err
 	}
+	snippetTerms := []string{}
+	for _, v := range []string{p.Q, p.Body} {
+		if v = strings.TrimSpace(v); v != "" {
+			snippetTerms = append(snippetTerms, v)
+		}
+	}
+	bodyCol := "''"
+	if len(snippetTerms) > 0 {
+		bodyCol = "COALESCE(f.body,'')"
+	}
 	query := `SELECT s.id, s.task_id, s.mailbox, s.folder, s.name, COALESCE(s.date,''), COALESCE(s.sent_date,''),
 		COALESCE(s.received_date,''), COALESCE(s.sender,''), COALESCE(s.recipients,''), COALESCE(s.subject,''),
-		COALESCE(s.attachments,''), COALESCE(s.size,0)
+		COALESCE(s.attachments,''), COALESCE(s.size,0), ` + bodyCol + `
 		FROM ` + join + ` WHERE ` + where + ` ORDER BY COALESCE(s.received_date,s.sent_date,s.date) DESC, s.id DESC LIMIT ? OFFSET ?`
 	args = append(args, p.Size, (p.Page-1)*p.Size)
 	rows, err := s.db.Query(query, args...)
@@ -407,11 +419,62 @@ func (s *SearchIndex) Search(p SearchParams) (int, []SearchItem, error) {
 	items := []SearchItem{}
 	for rows.Next() {
 		var it SearchItem
+		var body string
 		if err := rows.Scan(&it.ID, &it.TaskID, &it.Mailbox, &it.Folder, &it.Name, &it.Date, &it.SentDate, &it.ReceivedDate,
-			&it.Sender, &it.Recipients, &it.Subject, &it.Attachments, &it.Size); err != nil {
+			&it.Sender, &it.Recipients, &it.Subject, &it.Attachments, &it.Size, &body); err != nil {
 			return 0, nil, err
 		}
+		it.Snippet = makeSearchSnippet(body, snippetTerms, 120)
 		items = append(items, it)
 	}
 	return total, items, rows.Err()
+}
+
+// makeSearchSnippet returns a short plain-text body excerpt around the first matched term.
+func makeSearchSnippet(body string, terms []string, maxRunes int) string {
+	if maxRunes < 8 {
+		maxRunes = 8
+	}
+	flat := strings.Join(strings.Fields(body), " ")
+	if flat == "" {
+		return ""
+	}
+	lower := strings.ToLower(flat)
+	hit := -1
+	for _, term := range terms {
+		term = strings.ToLower(strings.TrimSpace(term))
+		if term == "" {
+			continue
+		}
+		if idx := strings.Index(lower, term); idx >= 0 && (hit < 0 || idx < hit) {
+			hit = idx
+		}
+	}
+	if hit < 0 {
+		return ""
+	}
+	runes := []rune(flat)
+	hitRune := utf8.RuneCountInString(flat[:hit])
+	start := hitRune - maxRunes/2
+	if start < 0 {
+		start = 0
+	}
+	end := start + maxRunes
+	if end > len(runes) {
+		end = len(runes)
+	}
+	if end-start < maxRunes && start > 0 {
+		start = end - maxRunes
+		if start < 0 {
+			start = 0
+		}
+	}
+	prefix, suffix := "", ""
+	if start > 0 {
+		prefix = "…"
+	}
+	if end < len(runes) {
+		suffix = "…"
+	}
+	return prefix + string(runes[start:end]) + suffix
 }
